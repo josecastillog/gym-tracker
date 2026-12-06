@@ -56,7 +56,10 @@ struct HistoryView: View {
                                         NavigationLink {
                                             SessionDetailView(session: session)
                                         } label: {
-                                            HistorySessionRow(session: session)
+                                            HistorySessionRow(
+                                                session: session,
+                                                isPendingSync: store.pendingSyncSessionIds.contains(session.id)
+                                            )
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -70,6 +73,9 @@ struct HistoryView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 28)
+            }
+            .refreshable {
+                await store.refreshFromServer()
             }
             .background(AppTheme.canvas)
             .navigationTitle("History")
@@ -106,6 +112,7 @@ struct UnifiedMetricsStrip: View {
 
 private struct HistorySessionRow: View {
     let session: WorkoutSession
+    var isPendingSync: Bool = false
 
     private var completedExerciseNames: [String] {
         session.blocks
@@ -123,10 +130,16 @@ private struct HistorySessionRow: View {
     var body: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(session.title)
                         .font(.system(.headline, design: .rounded))
                         .foregroundStyle(.primary)
+                    if isPendingSync {
+                        Image(systemName: "icloud.and.arrow.up")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.accent)
+                            .accessibilityLabel("Pending sync")
+                    }
                     Spacer()
                     Text("\(Int(session.totalVolumeLb).formatted()) lb")
                         .font(.system(.subheadline, design: .rounded, weight: .semibold).monospacedDigit())

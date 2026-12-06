@@ -1,13 +1,13 @@
 import Foundation
 
-enum WeightUnit: String, CaseIterable, Codable, Identifiable {
+enum WeightUnit: String, CaseIterable, Codable, Identifiable, Sendable {
     case lb
     case kg
 
     var id: String { rawValue }
 }
 
-struct Exercise: Identifiable, Hashable, Codable {
+struct Exercise: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var name: String
     var muscleGroup: String
@@ -29,7 +29,7 @@ struct Exercise: Identifiable, Hashable, Codable {
     }
 }
 
-struct PrescribedExercise: Identifiable, Hashable, Codable {
+struct PrescribedExercise: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var exercise: Exercise
     var sortOrder: Int
@@ -63,7 +63,7 @@ struct PrescribedExercise: Identifiable, Hashable, Codable {
     }
 }
 
-struct PlanDay: Identifiable, Hashable, Codable {
+struct PlanDay: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var name: String
     var dayOrder: Int
@@ -85,7 +85,7 @@ struct PlanDay: Identifiable, Hashable, Codable {
     }
 }
 
-struct WorkoutPlan: Identifiable, Hashable, Codable {
+struct WorkoutPlan: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var name: String
     var description: String
@@ -107,7 +107,7 @@ struct WorkoutPlan: Identifiable, Hashable, Codable {
     }
 }
 
-struct LoggedSet: Identifiable, Hashable, Codable {
+struct LoggedSet: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var setNumber: Int
     var weight: Double
@@ -138,7 +138,7 @@ struct LoggedSet: Identifiable, Hashable, Codable {
     }
 }
 
-struct SessionExerciseBlock: Identifiable, Hashable, Codable {
+struct SessionExerciseBlock: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var exercise: Exercise
     var prescription: PrescribedExercise?
@@ -168,7 +168,7 @@ struct SessionExerciseBlock: Identifiable, Hashable, Codable {
     }
 }
 
-struct WorkoutSession: Identifiable, Hashable, Codable {
+struct WorkoutSession: Identifiable, Hashable, Codable, Sendable {
     let id: UUID
     var planDayId: UUID?
     var title: String
@@ -213,7 +213,7 @@ struct WorkoutSession: Identifiable, Hashable, Codable {
     }
 }
 
-enum ProgressionStatus: Equatable {
+enum ProgressionStatus: Equatable, Sendable {
     case increaseWeight(String)
     case addReps(String)
     case hold(String)

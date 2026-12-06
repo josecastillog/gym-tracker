@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct GymTrackerApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: GymStore
     private let initialTab: AppTab
 
@@ -37,6 +38,14 @@ struct GymTrackerApp: App {
                 .environment(store)
                 .tint(AppTheme.accent)
                 .preferredColorScheme(.dark)
+                .task {
+                    await store.refreshFromServer()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        Task { await store.refreshFromServer() }
+                    }
+                }
         }
     }
 }

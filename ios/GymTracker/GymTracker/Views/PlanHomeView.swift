@@ -5,6 +5,11 @@ struct PlanHomeView: View {
     let onStartedWorkout: () -> Void
 
     @State private var showingImportPlan = false
+    @State private var showingSettings = false
+
+    private var needsAttentionBadge: Bool {
+        !store.isBackendConfigured || !store.pendingSyncSessionIds.isEmpty || store.lastSyncError != nil
+    }
 
     private var readyToProgressCount: Int {
         guard let days = store.activePlan?.days else { return 0 }
@@ -113,19 +118,42 @@ struct PlanHomeView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 28)
             }
+            .refreshable {
+                await store.refreshFromServer()
+            }
             .background(AppTheme.canvas)
             .navigationTitle("Plan")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .overlay(alignment: .topTrailing) {
+                                if needsAttentionBadge {
+                                    Circle()
+                                        .fill(AppTheme.accent)
+                                        .frame(width: 7, height: 7)
+                                        .offset(x: 2, y: -2)
+                                }
+                            }
+                    }
+                    .accessibilityLabel("Settings")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingImportPlan = true
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
+                    .accessibilityLabel("Import Plan")
                 }
             }
             .sheet(isPresented: $showingImportPlan) {
                 PlanImportSheet()
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsSheet()
             }
         }
     }

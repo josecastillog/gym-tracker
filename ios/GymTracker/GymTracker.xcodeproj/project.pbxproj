@@ -17,6 +17,10 @@
 		A10000080000000000000001 /* PlanImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* PlanImportSheet.swift */; };
 		A10000090000000000000001 /* ExerciseProgressSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* ExerciseProgressSheet.swift */; };
 		A10000100000000000000001 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* AppTheme.swift */; };
+		A10000110000000000000001 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* KeychainStore.swift */; };
+		A10000120000000000000001 /* LocalCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* LocalCacheStore.swift */; };
+		A10000130000000000000001 /* GymAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* GymAPIClient.swift */; };
+		A10000140000000000000001 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000150000000000000001 /* SettingsSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +36,10 @@
 		A20000090000000000000001 /* ExerciseProgressSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseProgressSheet.swift; sourceTree = "<group>"; };
 		A20000100000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000110000000000000001 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+		A20000120000000000000001 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		A20000130000000000000001 /* LocalCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCacheStore.swift; sourceTree = "<group>"; };
+		A20000140000000000000001 /* GymAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymAPIClient.swift; sourceTree = "<group>"; };
+		A20000150000000000000001 /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,6 +67,7 @@
 				A20000010000000000000001 /* GymTrackerApp.swift */,
 				A20000100000000000000001 /* Info.plist */,
 				A40000040000000000000001 /* Models */,
+				A40000070000000000000001 /* Services */,
 				A40000060000000000000001 /* Theme */,
 				A40000050000000000000001 /* Views */,
 			);
@@ -91,6 +100,7 @@
 				A20000070000000000000001 /* HistoryView.swift */,
 				A20000080000000000000001 /* PlanImportSheet.swift */,
 				A20000090000000000000001 /* ExerciseProgressSheet.swift */,
+				A20000150000000000000001 /* SettingsSheet.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -101,6 +111,16 @@
 				A20000110000000000000001 /* AppTheme.swift */,
 			);
 			path = Theme;
+			sourceTree = "<group>";
+		};
+		A40000070000000000000001 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				A20000120000000000000001 /* KeychainStore.swift */,
+				A20000130000000000000001 /* LocalCacheStore.swift */,
+				A20000140000000000000001 /* GymAPIClient.swift */,
+			);
+			path = Services;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -165,6 +185,10 @@
 				A10000080000000000000001 /* PlanImportSheet.swift in Sources */,
 				A10000090000000000000001 /* ExerciseProgressSheet.swift in Sources */,
 				A10000100000000000000001 /* AppTheme.swift in Sources */,
+				A10000110000000000000001 /* KeychainStore.swift in Sources */,
+				A10000120000000000000001 /* LocalCacheStore.swift in Sources */,
+				A10000130000000000000001 /* GymAPIClient.swift in Sources */,
+				A10000140000000000000001 /* SettingsSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

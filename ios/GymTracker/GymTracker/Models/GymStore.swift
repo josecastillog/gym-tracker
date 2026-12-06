@@ -9,17 +9,210 @@ final class GymStore {
     var sessions: [WorkoutSession]
     var activeSession: WorkoutSession?
 
+    // Backend sync state
+    var pendingSyncSessionIds: Set<UUID>
+    var lastSyncedAt: Date?
+    var isSyncing = false
+    var lastSyncError: String?
+    var connectedDisplayName: String?
+    private var hasSyncedWithServer: Bool
+
+    var isBackendConfigured: Bool {
+        BackendConfigStore.isConfigured
+    }
+
     init() {
-        let seeded = DummySeedData.makeSeed()
-        self.exercises = seeded.exercises
-        self.plans = seeded.plans
-        self.sessions = seeded.sessions
-        self.activeSession = nil
+        if let cached = LocalCacheStore.load() {
+            self.plans = cached.plans
+            self.exercises = cached.exercises
+            self.sessions = cached.sessions
+            self.activeSession = cached.activeSession
+            self.pendingSyncSessionIds = cached.pendingSyncSessionIds
+            self.lastSyncedAt = cached.lastSyncedAt
+            self.hasSyncedWithServer = cached.hasSyncedWithServer
+        } else {
+            let seeded = DummySeedData.makeSeed()
+            self.exercises = seeded.exercises
+            self.plans = seeded.plans
+            self.sessions = seeded.sessions
+            self.activeSession = nil
+            self.pendingSyncSessionIds = []
+            self.lastSyncedAt = nil
+            self.hasSyncedWithServer = false
+        }
     }
 
     var activePlan: WorkoutPlan? {
         plans.first(where: \.isActive) ?? plans.first
     }
+
+    private func makeClient() -> GymAPIClient? {
+        guard let baseURL = BackendConfigStore.baseURL,
+              let token = BackendConfigStore.apiToken
+        else {
+            return nil
+        }
+        return GymAPIClient(baseURL: baseURL, apiToken: token)
+    }
+
+    private func persistCache() {
+        LocalCacheStore.save(
+            GymCacheSnapshot(
+                plans: plans,
+                exercises: exercises,
+                sessions: sessions,
+                activeSession: activeSession,
+                pendingSyncSessionIds: pendingSyncSessionIds,
+                lastSyncedAt: lastSyncedAt,
+                hasSyncedWithServer: hasSyncedWithServer
+            )
+        )
+    }
+
+    // MARK: - Backend Sync
+
+    func saveAndTestConnection(baseURL: String, apiToken: String, mcpToken: String) async -> Bool {
+        BackendConfigStore.baseURLString = baseURL
+        KeychainStore.save(apiToken, for: .apiToken)
+        if !mcpToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            KeychainStore.save(mcpToken, for: .mcpToken)
+        }
+
+        guard let client = makeClient() else {
+            lastSyncError = GymAPIError.invalidURL.localizedDescription
+            return false
+        }
+
+        lastSyncError = nil
+        do {
+            let me = try await client.fetchMe()
+            connectedDisplayName = me.displayName
+            await refreshFromServer()
+            return lastSyncError == nil
+        } catch {
+            connectedDisplayName = nil
+            lastSyncError = error.localizedDescription
+            return false
+        }
+    }
+
+    func refreshFromServer() async {
+        guard let client = makeClient(), !isSyncing else { return }
+        isSyncing = true
+        lastSyncError = nil
+        defer { isSyncing = false }
+
+        do {
+            if connectedDisplayName == nil {
+                let me = try await client.fetchMe()
+                connectedDisplayName = me.displayName
+            }
+
+            // 1. Push any offline-queued sessions first (idempotent by UUID)
+            try await flushPendingSessions(using: client)
+
+            // 2. Pull authoritative plan, exercises, and recent sessions
+            async let planTask = client.fetchActivePlan()
+            async let exercisesTask = client.fetchExercises()
+            async let sessionsTask = client.fetchSessions(limit: 50)
+
+            let remotePlan = try await planTask
+            let remoteExercises = try await exercisesTask
+            let remoteSessions = try await sessionsTask
+
+            let domainExercises = remoteExercises.map { $0.toDomain() }
+            if !domainExercises.isEmpty {
+                exercises = domainExercises
+            }
+
+            let exercisesById = Dictionary(uniqueKeysWithValues: exercises.map { ($0.id, $0) })
+            var prescriptionsById: [UUID: PrescribedExercise] = [:]
+
+            if let remotePlan {
+                let domainPlan = remotePlan.toDomain()
+                plans = [domainPlan]
+                for day in domainPlan.days {
+                    for rx in day.exercises {
+                        prescriptionsById[rx.id] = rx
+                    }
+                }
+            } else if !hasSyncedWithServer {
+                plans = []
+            }
+
+            let mappedRemote = remoteSessions.map {
+                $0.toDomain(exercisesById: exercisesById, prescriptionsById: prescriptionsById)
+            }
+            let remoteIds = Set(mappedRemote.map(\.id))
+
+            // Keep any still-pending local sessions so offline workouts are never lost
+            let stillPendingLocal = sessions.filter {
+                pendingSyncSessionIds.contains($0.id) && !remoteIds.contains($0.id)
+            }
+
+            sessions = (stillPendingLocal + mappedRemote).sorted { $0.startedAt > $1.startedAt }
+            hasSyncedWithServer = true
+            lastSyncedAt = .now
+            persistCache()
+        } catch {
+            lastSyncError = error.localizedDescription
+        }
+    }
+
+    func syncPendingSessions() async {
+        guard let client = makeClient(), !pendingSyncSessionIds.isEmpty else { return }
+        do {
+            try await flushPendingSessions(using: client)
+            lastSyncError = nil
+            lastSyncedAt = .now
+            persistCache()
+        } catch {
+            lastSyncError = error.localizedDescription
+        }
+    }
+
+    private func flushPendingSessions(using client: GymAPIClient) async throws {
+        let toSync = sessions.filter { pendingSyncSessionIds.contains($0.id) }
+        guard !toSync.isEmpty else { return }
+
+        let dtos = toSync.map { SyncSessionDTO(from: $0) }
+        let result = try await client.syncSessions(dtos)
+
+        for syncedId in result.syncedSessionIds {
+            pendingSyncSessionIds.remove(syncedId)
+        }
+
+        if !result.exerciseIdMap.isEmpty {
+            reconcileExerciseIds(result.exerciseIdMap)
+        }
+    }
+
+    private func reconcileExerciseIds(_ idMap: [String: UUID]) {
+        var uuidMap: [UUID: UUID] = [:]
+        for (rawKey, canonicalId) in idMap {
+            if let localId = UUID(uuidString: rawKey) {
+                uuidMap[localId] = canonicalId
+            }
+        }
+        guard !uuidMap.isEmpty else { return }
+
+        for sIdx in sessions.indices {
+            for bIdx in sessions[sIdx].blocks.indices {
+                let current = sessions[sIdx].blocks[bIdx].exercise
+                if let canonical = uuidMap[current.id] {
+                    sessions[sIdx].blocks[bIdx].exercise = Exercise(
+                        id: canonical,
+                        name: current.name,
+                        muscleGroup: current.muscleGroup,
+                        equipment: current.equipment,
+                        defaultUnit: current.defaultUnit
+                    )
+                }
+            }
+        }
+    }
+
+    // MARK: - Workout Lifecycle
 
     func startSession(for day: PlanDay) {
         let blocks: [SessionExerciseBlock] = day.exercises
@@ -54,17 +247,25 @@ final class GymStore {
             startedAt: .now,
             blocks: blocks
         )
+        persistCache()
     }
 
     func finishActiveSession() {
         guard var session = activeSession else { return }
         session.completedAt = .now
         sessions.insert(session, at: 0)
+        pendingSyncSessionIds.insert(session.id)
         activeSession = nil
+        persistCache()
+
+        if isBackendConfigured {
+            Task { await self.syncPendingSessions() }
+        }
     }
 
     func discardActiveSession() {
         activeSession = nil
+        persistCache()
     }
 
     func addSet(to blockId: UUID) {
@@ -84,6 +285,7 @@ final class GymStore {
             )
         )
         activeSession = session
+        persistCache()
     }
 
     func updateSet(blockId: UUID, setId: UUID, weight: Double? = nil, reps: Int? = nil, rir: Double?? = nil, isCompleted: Bool? = nil, propagateWeightToUncompleted: Bool = false) {
@@ -110,6 +312,7 @@ final class GymStore {
         }
 
         activeSession = session
+        persistCache()
     }
 
     func latestCompletedBlock(for exerciseId: UUID) -> SessionExerciseBlock? {
@@ -170,6 +373,7 @@ final class GymStore {
         return created
     }
 
+    @discardableResult
     func importPlanText(_ raw: String) -> Bool {
         guard let parsed = PlanTextParser.parse(raw) else { return false }
 
@@ -204,7 +408,37 @@ final class GymStore {
             days: planDays
         )
         plans.insert(newPlan, at: 0)
+        persistCache()
         return true
+    }
+
+    func importPlanTextAsync(_ raw: String) async -> Bool {
+        guard PlanTextParser.parse(raw) != nil else { return false }
+
+        if let client = makeClient() {
+            do {
+                if let remotePlan = try await client.importPlan(text: raw) {
+                    let domainPlan = remotePlan.toDomain()
+                    plans = [domainPlan]
+                    for day in domainPlan.days {
+                        for rx in day.exercises where !exercises.contains(where: { $0.id == rx.exercise.id }) {
+                            exercises.append(rx.exercise)
+                        }
+                    }
+                    hasSyncedWithServer = true
+                    lastSyncedAt = .now
+                    lastSyncError = nil
+                    persistCache()
+                    return true
+                }
+            } catch {
+                lastSyncError = error.localizedDescription
+                // Fall back to local import so the user is never blocked offline
+                return importPlanText(raw)
+            }
+        }
+
+        return importPlanText(raw)
     }
 
     func addExerciseToDay(dayId: UUID, exerciseName: String, targetSets: Int, repMin: Int, repMax: Int) {
@@ -223,6 +457,31 @@ final class GymStore {
             targetRepMax: repMax
         )
         plans[planIdx].days[dayIdx].exercises.append(item)
+        persistCache()
+
+        if let client = makeClient() {
+            Task {
+                do {
+                    let updatedDay = try await client.addExerciseToPlanDay(
+                        dayId: dayId,
+                        exerciseName: trimmed,
+                        targetSets: targetSets,
+                        targetRepMin: repMin,
+                        targetRepMax: repMax
+                    ).toDomain()
+                    if let pIdx = self.plans.firstIndex(where: { $0.days.contains(where: { $0.id == updatedDay.id }) }),
+                       let dIdx = self.plans[pIdx].days.firstIndex(where: { $0.id == updatedDay.id })
+                    {
+                        self.plans[pIdx].days[dIdx] = updatedDay
+                        self.lastSyncedAt = .now
+                        self.lastSyncError = nil
+                        self.persistCache()
+                    }
+                } catch {
+                    self.lastSyncError = error.localizedDescription
+                }
+            }
+        }
     }
 
     func addFreeformExerciseToActiveSession(name: String, sets: Int = 3, repMin: Int = 8, repMax: Int = 12) {
@@ -237,6 +496,7 @@ final class GymStore {
         let rx = PrescribedExercise(exercise: exercise, sortOrder: session.blocks.count + 1, targetSets: sets, targetRepMin: repMin, targetRepMax: repMax)
         session.blocks.append(SessionExerciseBlock(exercise: exercise, prescription: rx, sets: loggedSets))
         activeSession = session
+        persistCache()
     }
 }
 

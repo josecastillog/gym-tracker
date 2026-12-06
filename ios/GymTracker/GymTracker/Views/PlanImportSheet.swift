@@ -4,6 +4,7 @@ struct PlanImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(GymStore.self) private var store
 
+    @State private var isImporting = false
     @State private var planText = """
     Upper / Lower Split
 
@@ -56,15 +57,21 @@ struct PlanImportSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .disabled(isImporting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Import") {
-                        if store.importPlanText(planText) {
-                            dismiss()
+                    Button(isImporting ? "Importing..." : "Import") {
+                        Task {
+                            isImporting = true
+                            let ok = await store.importPlanTextAsync(planText)
+                            isImporting = false
+                            if ok {
+                                dismiss()
+                            }
                         }
                     }
                     .fontWeight(.semibold)
-                    .disabled(parsedPreview == nil)
+                    .disabled(parsedPreview == nil || isImporting)
                 }
             }
         }
