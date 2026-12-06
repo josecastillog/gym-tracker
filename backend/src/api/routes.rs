@@ -12,8 +12,8 @@ use crate::{
     api::dto::{
         ActivePlanResponse, AddPlanDayExerciseRequest, CreateTokenRequest, CreateTokenResponse,
         ExercisesResponse, HealthResponse, ImportPlanRequest, ListSessionsQuery,
-        ListTokensResponse, MeResponse, PlanDayResponse, ReplacePlanDayExerciseRequest,
-        SessionsResponse, SyncSessionsRequest,
+        ListTokensResponse, MeResponse, PlanDayResponse, PlansResponse,
+        ReplacePlanDayExerciseRequest, SessionsResponse, SyncSessionsRequest,
     },
     auth::{AuthContext, SCOPE_API, SCOPE_MCP, generate_token, hash_token},
     domain::{models::SyncSessionsResult, plan_parser::parse_plan_text},
@@ -69,6 +69,39 @@ pub async fn get_active_plan(
 ) -> AppResult<Json<ActivePlanResponse>> {
     let plan = state.repo.get_active_plan(auth.user_id).await?;
     Ok(Json(ActivePlanResponse { plan }))
+}
+
+pub async fn list_plans(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> AppResult<Json<PlansResponse>> {
+    let plans = state.repo.list_plans(auth.user_id).await?;
+    Ok(Json(PlansResponse { plans }))
+}
+
+pub async fn activate_plan(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(plan_id): Path<Uuid>,
+) -> AppResult<Json<ActivePlanResponse>> {
+    let plan = state
+        .repo
+        .activate_plan(auth.user_id, plan_id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("Plan {plan_id} not found")))?;
+    Ok(Json(ActivePlanResponse { plan: Some(plan) }))
+}
+
+pub async fn delete_plan(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(plan_id): Path<Uuid>,
+) -> AppResult<StatusCode> {
+    let deleted = state.repo.delete_plan(auth.user_id, plan_id).await?;
+    if !deleted {
+        return Err(AppError::NotFound(format!("Plan {plan_id} not found")));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn import_plan(

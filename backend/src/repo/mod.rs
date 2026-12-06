@@ -66,6 +66,9 @@ pub trait GymRepository: Send + Sync {
 
     // Plans & exercises
     async fn get_active_plan(&self, user_id: Uuid) -> AppResult<Option<WorkoutPlan>>;
+    async fn list_plans(&self, user_id: Uuid) -> AppResult<Vec<WorkoutPlan>>;
+    async fn activate_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<Option<WorkoutPlan>>;
+    async fn delete_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<bool>;
     async fn import_plan(&self, user_id: Uuid, parsed: &ParsedPlan) -> AppResult<WorkoutPlan>;
     async fn add_exercise_to_plan_day(
         &self,

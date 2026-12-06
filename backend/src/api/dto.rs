@@ -29,6 +29,12 @@ pub struct ActivePlanResponse {
     pub plan: Option<WorkoutPlan>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlansResponse {
+    pub plans: Vec<WorkoutPlan>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPlanRequest {

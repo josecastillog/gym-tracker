@@ -5,6 +5,7 @@ struct PlanImportSheet: View {
     @Environment(GymStore.self) private var store
 
     @State private var isImporting = false
+    @State private var showingImportConfirm = false
     @State private var planText = """
     Upper / Lower Split
 
@@ -61,19 +62,37 @@ struct PlanImportSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isImporting ? "Importing..." : "Import") {
-                        Task {
-                            isImporting = true
-                            let ok = await store.importPlanTextAsync(planText)
-                            isImporting = false
-                            if ok {
-                                dismiss()
-                            }
+                        if store.activePlan != nil {
+                            showingImportConfirm = true
+                        } else {
+                            Task { await performImport() }
                         }
                     }
                     .fontWeight(.semibold)
                     .disabled(parsedPreview == nil || isImporting)
                 }
             }
+            .alert("Import this plan?", isPresented: $showingImportConfirm) {
+                Button("Import Plan", role: .destructive) {
+                    Task { await performImport() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                if let parsed = parsedPreview, let current = store.activePlan {
+                    Text("This will replace your active \"\(current.name)\" plan with \"\(parsed.planName)\" (\(parsed.days.count) day\(parsed.days.count == 1 ? "" : "s")). Your workout history will stay safe.")
+                } else {
+                    Text("Are you sure you want to replace your current active workout plan?")
+                }
+            }
+        }
+    }
+
+    private func performImport() async {
+        isImporting = true
+        let ok = await store.importPlanTextAsync(planText)
+        isImporting = false
+        if ok {
+            dismiss()
         }
     }
 }

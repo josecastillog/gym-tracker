@@ -1007,6 +1007,91 @@ impl GymRepository for PostgresRepo {
         }))
     }
 
+    async fn list_plans(&self, user_id: Uuid) -> AppResult<Vec<WorkoutPlan>> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            r#"
+            select id, user_id, name, description, is_active
+            from public.workout_plans
+            where user_id = $1
+            order by is_active desc, created_at desc
+            "#,
+        )
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut plans = Vec::with_capacity(rows.len());
+        for row in rows {
+            let plan_id: Uuid = row.get("id");
+            let days = Self::load_plan_days_tx(&mut tx, plan_id).await?;
+            plans.push(WorkoutPlan {
+                id: plan_id,
+                user_id: row.get("user_id"),
+                name: row.get("name"),
+                description: row.get("description"),
+                is_active: row.get("is_active"),
+                days,
+            });
+        }
+        tx.commit().await?;
+        Ok(plans)
+    }
+
+    async fn activate_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<Option<WorkoutPlan>> {
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<Uuid> = sqlx::query_scalar(
+            "select id from public.workout_plans where id = $1 and user_id = $2",
+        )
+        .bind(plan_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if exists.is_none() {
+            return Ok(None);
+        }
+
+        sqlx::query("update public.workout_plans set is_active = false where user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let row = sqlx::query(
+            r#"
+            update public.workout_plans
+            set is_active = true, updated_at = now()
+            where id = $1 and user_id = $2
+            returning id, user_id, name, description, is_active
+            "#,
+        )
+        .bind(plan_id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let days = Self::load_plan_days_tx(&mut tx, plan_id).await?;
+        tx.commit().await?;
+
+        Ok(Some(WorkoutPlan {
+            id: plan_id,
+            user_id: row.get("user_id"),
+            name: row.get("name"),
+            description: row.get("description"),
+            is_active: row.get("is_active"),
+            days,
+        }))
+    }
+
+    async fn delete_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<bool> {
+        let result = sqlx::query("delete from public.workout_plans where id = $1 and user_id = $2")
+            .bind(plan_id)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     async fn import_plan(&self, user_id: Uuid, parsed: &ParsedPlan) -> AppResult<WorkoutPlan> {
         let mut tx = self.pool.begin().await?;
 

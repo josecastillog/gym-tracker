@@ -473,6 +473,48 @@ impl GymRepository for InMemoryRepo {
             .cloned())
     }
 
+    async fn list_plans(&self, user_id: Uuid) -> AppResult<Vec<WorkoutPlan>> {
+        let state = self.state.read().unwrap();
+        let mut plans: Vec<WorkoutPlan> = state
+            .plans
+            .iter()
+            .filter(|p| p.user_id == user_id)
+            .cloned()
+            .collect();
+        plans.sort_by_key(|p| !p.is_active);
+        Ok(plans)
+    }
+
+    async fn activate_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<Option<WorkoutPlan>> {
+        let mut state = self.state.write().unwrap();
+        if !state
+            .plans
+            .iter()
+            .any(|p| p.user_id == user_id && p.id == plan_id)
+        {
+            return Ok(None);
+        }
+        let mut activated = None;
+        for plan in &mut state.plans {
+            if plan.user_id == user_id {
+                plan.is_active = plan.id == plan_id;
+                if plan.is_active {
+                    activated = Some(plan.clone());
+                }
+            }
+        }
+        Ok(activated)
+    }
+
+    async fn delete_plan(&self, user_id: Uuid, plan_id: Uuid) -> AppResult<bool> {
+        let mut state = self.state.write().unwrap();
+        let before = state.plans.len();
+        state
+            .plans
+            .retain(|p| !(p.user_id == user_id && p.id == plan_id));
+        Ok(state.plans.len() < before)
+    }
+
     async fn import_plan(&self, user_id: Uuid, parsed: &ParsedPlan) -> AppResult<WorkoutPlan> {
         let mut state = self.state.write().unwrap();
         for plan in &mut state.plans {

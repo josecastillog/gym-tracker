@@ -64,6 +64,9 @@ pub fn build_router_with_oidc(
     let api_v1 = Router::new()
         .route("/me", get(routes::get_me))
         .route("/plan", get(routes::get_active_plan))
+        .route("/plans", get(routes::list_plans))
+        .route("/plans/{plan_id}/activate", post(routes::activate_plan))
+        .route("/plans/{plan_id}", delete(routes::delete_plan))
         .route("/plans/import", post(routes::import_plan))
         .route("/plans/days/{day_id}", delete(routes::delete_plan_day))
         .route(
