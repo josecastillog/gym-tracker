@@ -12,7 +12,7 @@ Everything lives declaratively in Bicep (`infra/subscription.bicep` → `infra/p
 ---
 
 ## 1. Generate Initial Secrets (DB Password + Bearer Tokens)
-Generate strong random values for PostgreSQL and your two scoped Bearer tokens (iOS `api` scope + Gemini `@GymTracker` `mcp` scope):
+Generate strong random values for PostgreSQL and your two scoped Bearer tokens (iOS `api` scope + AI/Gemini `@PlainSets` `mcp` scope):
 
 ```bash
 export AZURE_PG_PASSWORD="$(openssl rand -base64 24 | tr '+/' '-_' | tr -d '=')"
@@ -48,7 +48,7 @@ This creates an Entra ID app registration scoped only to `gym-tracker-rg`, trust
 
 Phase 1 uses **DB-backed, SHA-256 hashed, scoped Personal Access Tokens** (`gt_live_...`) stored in `public.api_tokens`:
 - **`api` scope** (`bootstrap-ios-token`): unlocks `/api/v1/*` for the iOS app.
-- **`mcp` scope** (`bootstrap-mcp-token`): unlocks `POST /mcp` for Gemini (`@GymTracker`).
+- **`mcp` scope** (`bootstrap-mcp-token`): unlocks `POST /mcp` and the OAuth 2.1 approval page for Gemini / remote MCP clients (`PlainSets MCP`).
 - Tokens are isolated by scope — an `mcp` token returns `403` on `/api/v1/*` and vice versa.
 
 ### Retrieve your current bootstrap tokens from Azure

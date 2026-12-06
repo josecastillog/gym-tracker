@@ -1,6 +1,6 @@
-# Gym Tracker Backend (`axum` + `rmcp` + `sqlx`)
+# PlainSets Backend (`axum` + `rmcp` + `sqlx`)
 
-Portable Rust REST API and stateless Streamable HTTP MCP server for Gym Tracker.
+Portable Rust REST API and stateless Streamable HTTP + OAuth 2.1 MCP server for **PlainSets: Gym Log + MCP**.
 
 ## Quick Start (Local Dev)
 

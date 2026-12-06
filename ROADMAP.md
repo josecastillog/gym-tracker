@@ -1,4 +1,4 @@
-# Gym Tracker — Productionization Roadmap & Ledger
+# PlainSets: Gym Log + MCP — Productionization Roadmap & Ledger
 
 Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and **Azure infrastructure**.
 
@@ -6,7 +6,7 @@ Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and
 > - Rust REST API + stateless MCP + OAuth 2.1 (RFC 9728 / 8414 / 7591 DCR + PKCE `S256` + rotating refresh tokens) on Azure Container Apps
 > - Azure PostgreSQL Flexible Server (`Standard_B1ms`) with automated SQLx migrations
 > - GitHub Actions CI/CD (`backend-ci.yml`, `backend-deploy.yml`, `ios-ci.yml`)
-> - iOS app (`GymTracker`) with Keychain token auth, offline-first cache + sync queue, 1-tap double-progression weight-bump cues, and Gemini MCP OAuth 2.1 connection
+> - iOS app (**PlainSets**) with Keychain token auth, offline-first cache + sync queue, 1-tap double-progression weight-bump cues, and Gemini MCP OAuth 2.1 connection
 
 ---
 
@@ -54,4 +54,4 @@ Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and
 | [ ] | Auth | **Sign in with Apple (iOS) + OIDC login on `/oauth/authorize`** | Replace single-user `DEFAULT_USER_ID` and `bootstrap-mcp-token` approval with real per-user accounts and login sessions. | `backend/src/auth/mod.rs`, `backend/src/oauth/mod.rs`, `ios/GymTracker/GymTracker/Views/SettingsSheet.swift` |
 | [ ] | Testing | **Multi-user data isolation tests** | Verify User A can never read, sync, mutate, or query User B's plans, sessions, or tokens across `/api/v1/*` and `/mcp`. | `backend/tests/api_and_mcp.rs` |
 | [ ] | Ops | **Alerts, backups, custom domain & staging env** | Log Analytics alerts on `5xx`/DB errors, longer/geo-redundant Postgres backups (currently 7 days local), custom HTTPS domain (`api.<domain>`), and a staging environment. | `infra/main.bicep`, `infra/postgres.bicep` |
-| [ ] | App Store | **App Store compliance** | Privacy policy, in-app account & data deletion flow (required by Apple for Sign in with Apple), and App Store Connect release metadata. | `ios/`, `docs/` |
+| [ ] | App Store | **App Store compliance & release bundle ID** | Privacy policy, in-app account & data deletion flow (required by Apple for Sign in with Apple), production bundle ID (e.g. `app.plainsets.ios`), custom domain (`api.plainsets.app`), and App Store Connect metadata (`PlainSets: Gym Log + MCP`). | `ios/`, `docs/` |

@@ -52,7 +52,7 @@ async fn main() -> anyhow::Result<()> {
     let router = build_router(repo, config.allowed_hosts.clone(), ct.clone());
     let addr = config.bind_addr()?;
     let listener = TcpListener::bind(addr).await?;
-    tracing::info!(%addr, "Gym Tracker API + MCP server listening");
+    tracing::info!(%addr, "PlainSets API + MCP server listening");
 
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal(ct))

@@ -165,11 +165,11 @@ struct SettingsSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Gemini Setup (@GymTracker)")
+                        Text("AI Setup (PlainSets MCP)")
                             .font(.caption.weight(.semibold))
                         Text("1. Copy the MCP Endpoint URL above.")
-                        Text("2. Add a remote MCP server in Gemini using Bearer auth.")
-                        Text("3. Paste your MCP Bearer token to query progress or update plans.")
+                        Text("2. Add it as a remote MCP server in Gemini or any OAuth 2.1 MCP client.")
+                        Text("3. Approve access with your MCP Bearer token to query logs or update plans.")
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)

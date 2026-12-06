@@ -143,7 +143,7 @@ async fn protected_resource_metadata(headers: HeaderMap) -> Response {
         authorization_servers: vec![origin],
         scopes_supported: vec![SCOPE_MCP],
         bearer_methods_supported: vec!["header"],
-        resource_name: "Gym Tracker MCP",
+        resource_name: "PlainSets MCP",
     };
     with_cors((StatusCode::OK, Json(body)).into_response())
 }
@@ -659,7 +659,7 @@ fn render_authorize_page(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Authorize {client_name} · Gym Tracker</title>
+  <title>Authorize {client_name} · PlainSets</title>
   <style>
     :root {{ color-scheme: dark; }}
     * {{ box-sizing: border-box; }}
@@ -753,7 +753,7 @@ fn render_authorize_page(
 </head>
 <body>
   <main class="card">
-    <span class="badge">Gym Tracker MCP · OAuth 2.1</span>
+    <span class="badge">PlainSets MCP · OAuth 2.1</span>
     <h1>Authorize {client_name}</h1>
     <p><strong>{client_name}</strong> is requesting MCP access to read/update your workout plans, inspect training history, and generate progression recommendations.</p>
     <div class="scopes">

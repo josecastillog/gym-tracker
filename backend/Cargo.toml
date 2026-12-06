@@ -2,7 +2,7 @@
 name = "gym-tracker-api"
 version = "0.1.0"
 edition = "2024"
-description = "Personal Gym Tracker REST API and stateless MCP server"
+description = "PlainSets — Simple Gym Log REST API and stateless MCP server"
 
 [dependencies]
 anyhow = "1"

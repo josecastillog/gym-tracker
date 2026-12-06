@@ -297,7 +297,7 @@ impl GymMcpServer {
 impl ServerHandler for GymMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Gym Tracker MCP server for reading/updating workout plans, logging history analysis, and double-progression recommendations.",
+            "PlainSets MCP server for reading/updating workout plans, logging history analysis, and double-progression recommendations.",
         )
     }
 }
