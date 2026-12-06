@@ -41,7 +41,7 @@ Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and
 
 | Status | Area | Item | Details | Primary Files |
 |---|---|---|---|---|
-| [ ] | Backend | **Reduce `verify_api_token` write amplification** | Only update `api_tokens.last_used_at` when stale (`> 5m`) or cache verified token hashes in memory for 60s for a ~3–5× throughput boost on `Standard_B1ms`. | `backend/src/repo/postgres.rs` |
+| [x] | Backend | **Reduce `verify_api_token` write amplification** | Switched `PostgresRepo::verify_api_token` to a 60s bounded in-memory cache (invalidated immediately on revoke/upsert) + read-only `SELECT` that only updates `api_tokens.last_used_at` when stale (> 5m). | `backend/src/repo/postgres.rs` |
 | [ ] | Infra | **Tune Container App replicas & DB pool** | Bump `minReplicas` (1+), `maxReplicas` (> 2), and `DB_MAX_CONNECTIONS` (> 5) as concurrency grows. | `infra/main.bicep`, `backend/src/config.rs` |
 | [ ] | Infra | **Enable PgBouncer & upgrade Postgres SKU** | Move off burstable `Standard_B1ms` (20% baseline CPU, ~50 connections) to `B2s` / `D2ds_v4` + built-in PgBouncer when scaling toward 50k+ MAU. | `infra/postgres.bicep` |
 

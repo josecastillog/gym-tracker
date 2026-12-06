@@ -1,4 +1,9 @@
-use std::{collections::HashMap, str::FromStr, time::Duration};
+use std::{
+    collections::HashMap,
+    str::FromStr,
+    sync::{Arc, RwLock},
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -22,14 +27,83 @@ use crate::{
     repo::GymRepository,
 };
 
+const TOKEN_CACHE_TTL: Duration = Duration::from_secs(60);
+const TOKEN_CACHE_MAX_ENTRIES: usize = 1024;
+const LAST_USED_STALE_MINUTES: i64 = 5;
+
+#[derive(Clone)]
+struct CachedToken {
+    token: ApiTokenMetadata,
+    cached_at: Instant,
+}
+
+#[derive(Clone, Default)]
+struct TokenCache {
+    entries: Arc<RwLock<HashMap<String, CachedToken>>>,
+}
+
+impl TokenCache {
+    fn get(&self, token_hash: &str, now_utc: DateTime<Utc>) -> Option<ApiTokenMetadata> {
+        let guard = self.entries.read().ok()?;
+        let entry = guard.get(token_hash)?;
+        if entry.cached_at.elapsed() >= TOKEN_CACHE_TTL {
+            return None;
+        }
+        if let Some(expires_at) = entry.token.expires_at
+            && expires_at <= now_utc
+        {
+            return None;
+        }
+        Some(entry.token.clone())
+    }
+
+    fn insert(&self, token_hash: String, token: ApiTokenMetadata) {
+        if let Ok(mut guard) = self.entries.write() {
+            if guard.len() >= TOKEN_CACHE_MAX_ENTRIES {
+                let now_utc = Utc::now();
+                guard.retain(|_, v| {
+                    v.cached_at.elapsed() < TOKEN_CACHE_TTL
+                        && v.token.expires_at.is_none_or(|exp| exp > now_utc)
+                });
+                if guard.len() >= TOKEN_CACHE_MAX_ENTRIES {
+                    guard.clear();
+                }
+            }
+            guard.insert(
+                token_hash,
+                CachedToken {
+                    token,
+                    cached_at: Instant::now(),
+                },
+            );
+        }
+    }
+
+    fn invalidate_by_id(&self, token_id: Uuid) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|_, v| v.token.id != token_id);
+        }
+    }
+
+    fn invalidate_by_name(&self, user_id: Uuid, name: &str) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|_, v| !(v.token.user_id == user_id && v.token.name == name));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PostgresRepo {
     pool: PgPool,
+    token_cache: TokenCache,
 }
 
 impl PostgresRepo {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            token_cache: TokenCache::default(),
+        }
     }
 
     /// Connects with `statement_cache_capacity(0)` so Neon pooler, Supabase PgBouncer,
@@ -45,7 +119,7 @@ impl PostgresRepo {
             .connect_with(connect_options)
             .await?;
 
-        Ok(Self { pool })
+        Ok(Self::new(pool))
     }
 
     pub async fn run_migrations(&self) -> anyhow::Result<()> {
@@ -307,21 +381,51 @@ impl GymRepository for PostgresRepo {
     }
 
     async fn verify_api_token(&self, token_hash: &str) -> AppResult<Option<ApiTokenMetadata>> {
+        let now = Utc::now();
+        if let Some(cached) = self.token_cache.get(token_hash, now) {
+            return Ok(Some(cached));
+        }
+
         let row = sqlx::query(
             r#"
-            update public.api_tokens
-            set last_used_at = now()
+            select id, user_id, name, scopes, last_used_at, expires_at, revoked_at, created_at
+            from public.api_tokens
             where token_hash = $1
               and revoked_at is null
               and (expires_at is null or expires_at > now())
-            returning id, user_id, name, scopes, last_used_at, expires_at, revoked_at, created_at
             "#,
         )
         .bind(token_hash)
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(|r| row_to_token(&r)))
+        let Some(mut token) = row.map(|r| row_to_token(&r)) else {
+            return Ok(None);
+        };
+
+        let stale_cutoff = now - chrono::Duration::minutes(LAST_USED_STALE_MINUTES);
+        let is_stale = token
+            .last_used_at
+            .is_none_or(|last_used| last_used < stale_cutoff);
+
+        if is_stale {
+            let _ = sqlx::query(
+                r#"
+                update public.api_tokens
+                set last_used_at = now()
+                where id = $1
+                  and (last_used_at is null or last_used_at < now() - interval '5 minutes')
+                "#,
+            )
+            .bind(token.id)
+            .execute(&self.pool)
+            .await;
+            token.last_used_at = Some(now);
+        }
+
+        self.token_cache
+            .insert(token_hash.to_string(), token.clone());
+        Ok(Some(token))
     }
 
     async fn upsert_named_token(
@@ -350,7 +454,10 @@ impl GymRepository for PostgresRepo {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(row_to_token(&row))
+        let token = row_to_token(&row);
+        self.token_cache.invalidate_by_name(user_id, name);
+        self.token_cache.invalidate_by_id(token.id);
+        Ok(token)
     }
 
     async fn create_expiring_token(
@@ -382,7 +489,10 @@ impl GymRepository for PostgresRepo {
         .fetch_one(&self.pool)
         .await?;
 
-        Ok(row_to_token(&row))
+        let token = row_to_token(&row);
+        self.token_cache.invalidate_by_name(user_id, name);
+        self.token_cache.invalidate_by_id(token.id);
+        Ok(token)
     }
 
     async fn create_oauth_client(&self, client: &OAuthClient) -> AppResult<OAuthClient> {
@@ -651,6 +761,7 @@ impl GymRepository for PostgresRepo {
         .execute(&self.pool)
         .await?;
 
+        self.token_cache.invalidate_by_id(token_id);
         Ok(result.rows_affected() > 0)
     }
 
@@ -1408,4 +1519,64 @@ fn f64_to_decimal(value: f64) -> Option<Decimal> {
         return None;
     }
     Decimal::from_f64_retain(value).map(|d| d.round_dp(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_token(
+        user_id: Uuid,
+        name: &str,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> ApiTokenMetadata {
+        ApiTokenMetadata {
+            id: Uuid::new_v4(),
+            user_id,
+            name: name.to_string(),
+            scopes: vec!["api".to_string()],
+            last_used_at: Some(Utc::now()),
+            expires_at,
+            revoked_at: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn token_cache_returns_active_and_skips_expired() {
+        let cache = TokenCache::default();
+        let now = Utc::now();
+        let user_id = Uuid::new_v4();
+
+        let active = sample_token(user_id, "iphone", Some(now + chrono::Duration::minutes(10)));
+        cache.insert("hash-active".to_string(), active.clone());
+        assert_eq!(cache.get("hash-active", now).map(|t| t.id), Some(active.id));
+
+        let expired = sample_token(
+            user_id,
+            "old-oauth",
+            Some(now - chrono::Duration::seconds(1)),
+        );
+        cache.insert("hash-expired".to_string(), expired);
+        assert!(cache.get("hash-expired", now).is_none());
+    }
+
+    #[test]
+    fn token_cache_invalidates_by_id_and_name() {
+        let cache = TokenCache::default();
+        let now = Utc::now();
+        let user_id = Uuid::new_v4();
+
+        let t1 = sample_token(user_id, "bootstrap-ios", None);
+        let t2 = sample_token(user_id, "iphone-15-pro-max", None);
+        cache.insert("hash-1".to_string(), t1.clone());
+        cache.insert("hash-2".to_string(), t2.clone());
+
+        cache.invalidate_by_name(user_id, "bootstrap-ios");
+        assert!(cache.get("hash-1", now).is_none());
+        assert_eq!(cache.get("hash-2", now).map(|t| t.id), Some(t2.id));
+
+        cache.invalidate_by_id(t2.id);
+        assert!(cache.get("hash-2", now).is_none());
+    }
 }
