@@ -18,7 +18,7 @@ struct ActiveWorkoutView: View {
     @State private var didAlertRestComplete = false
     @State private var isKeyboardVisible = false
 
-    private static let restNotificationId = "plainsets.rest.timer"
+    private nonisolated static let restNotificationId = "plainsets.rest.timer"
 
     var body: some View {
         ScrollView {
@@ -164,7 +164,7 @@ struct ActiveWorkoutView: View {
             didAlertRestComplete = false
             restEndDate = end
         }
-        scheduleRestNotification(seconds: TimeInterval(seconds))
+        Self.scheduleRestNotification(seconds: TimeInterval(seconds))
     }
 
     private func adjustRest(by delta: TimeInterval) {
@@ -178,7 +178,7 @@ struct ActiveWorkoutView: View {
                 didAlertRestComplete = false
                 restEndDate = updated
             }
-            scheduleRestNotification(seconds: remaining)
+            Self.scheduleRestNotification(seconds: remaining)
         }
     }
 
@@ -190,15 +190,12 @@ struct ActiveWorkoutView: View {
         cancelRestNotification()
     }
 
-    private func scheduleRestNotification(seconds: TimeInterval) {
+    private nonisolated static func scheduleRestNotification(seconds: TimeInterval) {
         let interval = max(1, seconds)
-        let notifId = Self.restNotificationId
-        Task {
+        let notifId = restNotificationId
+
+        let enqueue: @Sendable () -> Void = {
             let center = UNUserNotificationCenter.current()
-            let settings = await center.notificationSettings()
-            if settings.authorizationStatus == .notDetermined {
-                _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            }
             center.removePendingNotificationRequests(withIdentifiers: [notifId])
             let content = UNMutableNotificationContent()
             content.title = "Rest Complete"
@@ -206,7 +203,22 @@ struct ActiveWorkoutView: View {
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
             let request = UNNotificationRequest(identifier: notifId, content: content, trigger: trigger)
-            try? await center.add(request)
+            center.add(request, withCompletionHandler: nil)
+        }
+
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted {
+                        enqueue()
+                    }
+                }
+            case .authorized, .provisional, .ephemeral:
+                enqueue()
+            default:
+                break
+            }
         }
     }
 
