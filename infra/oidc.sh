@@ -52,6 +52,21 @@ if ! az ad app federated-credential show --id "$APP_ID" --federated-credential-i
     \"audiences\": [\"api://AzureADTokenExchange\"]
   }" >/dev/null
 fi
+if command -v gh >/dev/null 2>&1; then
+  OWNER_LOGIN="${GITHUB_REPO%%/*}"
+  REPO_NAME="${GITHUB_REPO##*/}"
+  OWNER_ID=$(gh api "repos/${GITHUB_REPO}" --jq '.owner.id')
+  REPO_ID=$(gh api "repos/${GITHUB_REPO}" --jq '.id')
+  ID_SUBJECT="repo:${OWNER_LOGIN}@${OWNER_ID}/${REPO_NAME}@${REPO_ID}:environment:production"
+  if ! az ad app federated-credential show --id "$APP_ID" --federated-credential-id "github-production-id" >/dev/null 2>&1; then
+    az ad app federated-credential create --id "$APP_ID" --parameters "{
+      \"name\": \"github-production-id\",
+      \"issuer\": \"https://token.actions.githubusercontent.com\",
+      \"subject\": \"${ID_SUBJECT}\",
+      \"audiences\": [\"api://AzureADTokenExchange\"]
+    }" >/dev/null
+  fi
+fi
 
 if command -v gh >/dev/null 2>&1; then
   echo "==> Syncing GitHub Actions secrets & variables to $GITHUB_REPO..."
