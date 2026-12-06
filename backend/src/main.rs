@@ -47,6 +47,15 @@ async fn main() -> anyhow::Result<()> {
 
     let repo: Arc<dyn GymRepository> = Arc::new(pg_repo);
     seed_bootstrap_tokens(&config, repo.as_ref()).await?;
+    match repo.prune_expired_oauth_records().await {
+        Ok(pruned) if pruned > 0 => {
+            tracing::info!(pruned, "Pruned expired OAuth records on startup");
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!(error = %err, "Failed to prune expired OAuth records on startup");
+        }
+    }
 
     let ct = CancellationToken::new();
     let router = build_router(repo, config.allowed_hosts.clone(), ct.clone());

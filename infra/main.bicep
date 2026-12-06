@@ -29,6 +29,12 @@ param ghcrToken string = ''
 @description('Run SQLx migrations on startup using PostgreSQL advisory lock (recommended for Azure-only firewall Postgres)')
 param runMigrationsOnStartup bool = true
 
+@description('Allowed Host header values for /mcp (comma-separated hostnames, or * during initial bootstrap)')
+param allowedHosts string = '*'
+
+@description('Canonical public HTTPS base URL for OAuth 2.1 discovery metadata (e.g. https://api.plainsets.app)')
+param publicBaseUrl string = ''
+
 var logAnalyticsName = '${appName}-logs'
 var envName = '${appName}-env'
 var usePrivateRegistry = !empty(ghcrUsername) && !empty(ghcrToken)
@@ -130,7 +136,11 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             }
             {
               name: 'ALLOWED_HOSTS'
-              value: '*'
+              value: allowedHosts
+            }
+            {
+              name: 'PUBLIC_BASE_URL'
+              value: publicBaseUrl
             }
             {
               name: 'RUN_MIGRATIONS_ON_STARTUP'

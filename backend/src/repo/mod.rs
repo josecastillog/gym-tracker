@@ -56,6 +56,7 @@ pub trait GymRepository: Send + Sync {
         &self,
         token_hash: &str,
     ) -> AppResult<Option<OAuthRefreshToken>>;
+    async fn prune_expired_oauth_records(&self) -> AppResult<u64>;
 
     // Plans & exercises
     async fn get_active_plan(&self, user_id: Uuid) -> AppResult<Option<WorkoutPlan>>;

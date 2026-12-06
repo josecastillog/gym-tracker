@@ -1,4 +1,11 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{Duration as StdDuration, Instant},
+};
 
 use axum::{
     Form, Json, Router,
@@ -8,7 +15,7 @@ use axum::{
         header::{
             ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
             ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY,
-            CONTENT_TYPE, HOST, LOCATION, PRAGMA,
+            CONTENT_TYPE, HOST, LOCATION, PRAGMA, RETRY_AFTER,
         },
     },
     response::{IntoResponse, Response},
@@ -33,14 +40,57 @@ use crate::{
 const AUTH_CODE_TTL_MINUTES: i64 = 5;
 const ACCESS_TOKEN_TTL_SECONDS: i64 = 86_400; // 24 hours
 const REFRESH_TOKEN_TTL_DAYS: i64 = 90;
+const PRUNE_INTERVAL_SECONDS: i64 = 600; // Opportunistically prune at most once per 10 minutes
+
+const REGISTER_RATE_LIMIT: (u32, StdDuration) = (10, StdDuration::from_secs(900));
+const AUTHORIZE_RATE_LIMIT: (u32, StdDuration) = (15, StdDuration::from_secs(300));
+const TOKEN_RATE_LIMIT: (u32, StdDuration) = (30, StdDuration::from_secs(300));
+
+#[derive(Default)]
+struct RateLimiter {
+    buckets: Mutex<HashMap<String, (u32, Instant)>>,
+}
+
+impl RateLimiter {
+    /// Returns `Ok(())` if allowed, or `Err(retry_after_secs)` if rate-limited.
+    fn check(&self, key: &str, max_requests: u32, window: StdDuration) -> Result<(), u64> {
+        let now = Instant::now();
+        let mut guard = self.buckets.lock().unwrap();
+
+        if guard.len() > 2048 {
+            guard.retain(|_, (_, reset_at)| *reset_at > now);
+        }
+
+        let entry = guard.entry(key.to_string()).or_insert((0, now + window));
+
+        if now >= entry.1 {
+            *entry = (1, now + window);
+            return Ok(());
+        }
+
+        if entry.0 >= max_requests {
+            let remaining = entry.1.saturating_duration_since(now).as_secs().max(1);
+            return Err(remaining);
+        }
+
+        entry.0 += 1;
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 pub struct OAuthState {
     pub repo: Arc<dyn GymRepository>,
+    rate_limiter: Arc<RateLimiter>,
+    last_prune_unix: Arc<AtomicI64>,
 }
 
 pub fn build_oauth_router(repo: Arc<dyn GymRepository>) -> Router {
-    let state = OAuthState { repo };
+    let state = OAuthState {
+        repo,
+        rate_limiter: Arc::new(RateLimiter::default()),
+        last_prune_unix: Arc::new(AtomicI64::new(0)),
+    };
 
     Router::new()
         .route(
@@ -211,8 +261,13 @@ struct DynamicClientRegistrationResponse {
 
 async fn register_client(
     State(state): State<OAuthState>,
+    headers: HeaderMap,
     Json(req): Json<DynamicClientRegistrationRequest>,
 ) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "register", REGISTER_RATE_LIMIT) {
+        return resp;
+    }
+
     if req.redirect_uris.is_empty() || req.redirect_uris.len() > 20 {
         return oauth_error(
             StatusCode::BAD_REQUEST,
@@ -403,8 +458,13 @@ struct AuthorizeForm {
 
 async fn authorize_post(
     State(state): State<OAuthState>,
+    headers: HeaderMap,
     Form(form): Form<AuthorizeForm>,
 ) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "authorize", AUTHORIZE_RATE_LIMIT) {
+        return resp;
+    }
+
     let validated = match validate_authorize_params(
         &state,
         form.response_type.as_deref(),
@@ -824,6 +884,10 @@ async fn token_exchange(
     headers: HeaderMap,
     Form(form): Form<TokenRequestForm>,
 ) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "token", TOKEN_RATE_LIMIT) {
+        return resp;
+    }
+
     let basic_creds = parse_basic_auth(&headers);
     let client_id = form
         .client_id
@@ -1089,6 +1153,25 @@ async fn issue_oauth_tokens(state: &OAuthState, client: &OAuthClient, user_id: U
         "Issued OAuth MCP access and refresh tokens"
     );
 
+    // Opportunistically prune expired OAuth rows at most once per PRUNE_INTERVAL_SECONDS
+    let now_unix = now.timestamp();
+    let prev = state.last_prune_unix.load(Ordering::Relaxed);
+    if now_unix - prev >= PRUNE_INTERVAL_SECONDS
+        && state
+            .last_prune_unix
+            .compare_exchange(prev, now_unix, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+    {
+        let repo = state.repo.clone();
+        tokio::spawn(async move {
+            if let Ok(pruned) = repo.prune_expired_oauth_records().await
+                && pruned > 0
+            {
+                tracing::info!(pruned, "Pruned expired OAuth records");
+            }
+        });
+    }
+
     let mut resp = (
         StatusCode::OK,
         Json(TokenResponseBody {
@@ -1110,6 +1193,31 @@ async fn issue_oauth_tokens(state: &OAuthState, client: &OAuthClient, user_id: U
 struct OAuthErrorBody<'a> {
     error: &'a str,
     error_description: &'a str,
+}
+
+fn enforce_rate_limit(
+    state: &OAuthState,
+    headers: &HeaderMap,
+    bucket: &str,
+    limit: (u32, StdDuration),
+) -> Result<(), Response> {
+    let ip = first_header_value(headers, "x-forwarded-for")
+        .or_else(|| first_header_value(headers, "x-real-ip"))
+        .unwrap_or_else(|| "unknown".to_string());
+    let key = format!("{bucket}:{ip}");
+    if let Err(retry_after) = state.rate_limiter.check(&key, limit.0, limit.1) {
+        tracing::warn!(bucket, client_ip = %ip, retry_after, "OAuth rate limit exceeded");
+        let mut resp = oauth_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "Too many OAuth requests. Please retry later.",
+        );
+        if let Ok(val) = HeaderValue::from_str(&retry_after.to_string()) {
+            resp.headers_mut().insert(RETRY_AFTER, val);
+        }
+        return Err(resp);
+    }
+    Ok(())
 }
 
 fn oauth_error(status: StatusCode, error: &str, description: &str) -> Response {

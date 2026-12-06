@@ -290,6 +290,29 @@ impl GymRepository for InMemoryRepo {
         Ok(Some(entry.clone()))
     }
 
+    async fn prune_expired_oauth_records(&self) -> AppResult<u64> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let before = state.oauth_auth_codes.len()
+            + state.oauth_refresh_tokens.len()
+            + state.tokens_by_hash.len();
+
+        state
+            .oauth_auth_codes
+            .retain(|_, c| c.used_at.is_none() && c.expires_at > now);
+        state
+            .oauth_refresh_tokens
+            .retain(|_, t| t.revoked_at.is_none() && t.expires_at > now);
+        state
+            .tokens_by_hash
+            .retain(|_, t| t.expires_at.map(|e| e > now).unwrap_or(true));
+
+        let after = state.oauth_auth_codes.len()
+            + state.oauth_refresh_tokens.len()
+            + state.tokens_by_hash.len();
+        Ok(before.saturating_sub(after) as u64)
+    }
+
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {
         let state = self.state.read().unwrap();
         let mut list: Vec<ApiTokenMetadata> = state

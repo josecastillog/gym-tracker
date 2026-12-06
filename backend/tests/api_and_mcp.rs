@@ -837,3 +837,52 @@ async fn rest_and_mcp_delete_and_swap_crud_flow() {
         .unwrap();
     assert_eq!(del_again.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn oauth_register_is_rate_limited_per_ip() {
+    let (app, _, _) = setup_test_app().await;
+
+    for i in 0..10 {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/oauth/register")
+                    .header("x-forwarded-for", "203.0.113.42")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "client_name": format!("Bot {i}"),
+                            "redirect_uris": ["https://example.com/cb"]
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+    }
+
+    let blocked = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/register")
+                .header("x-forwarded-for", "203.0.113.42")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "client_name": "Bot 11",
+                        "redirect_uris": ["https://example.com/cb"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers().get(header::RETRY_AFTER).is_some());
+}

@@ -167,20 +167,10 @@ struct GymAPIClient: Sendable {
             urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
-        let data: Data
-        let httpResponse: HTTPURLResponse
-        do {
-            let (rawData, response) = try await URLSession.shared.data(for: urlRequest)
-            guard let cast = response as? HTTPURLResponse else {
-                throw GymAPIError.network("Unexpected non-HTTP response.")
-            }
-            data = rawData
-            httpResponse = cast
-        } catch let error as GymAPIError {
-            throw error
-        } catch {
-            throw GymAPIError.network(error.localizedDescription)
-        }
+        let (data, httpResponse) = try await executeWithColdStartRetry(
+            urlRequest: urlRequest,
+            allowRetry: method != "POST" || path == "/api/v1/sessions/sync"
+        )
 
         switch httpResponse.statusCode {
         case 200 ..< 300:
@@ -212,20 +202,10 @@ struct GymAPIClient: Sendable {
         urlRequest.setValue("Bearer \(apiToken)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let data: Data
-        let httpResponse: HTTPURLResponse
-        do {
-            let (rawData, response) = try await URLSession.shared.data(for: urlRequest)
-            guard let cast = response as? HTTPURLResponse else {
-                throw GymAPIError.network("Unexpected non-HTTP response.")
-            }
-            data = rawData
-            httpResponse = cast
-        } catch let error as GymAPIError {
-            throw error
-        } catch {
-            throw GymAPIError.network(error.localizedDescription)
-        }
+        let (data, httpResponse) = try await executeWithColdStartRetry(
+            urlRequest: urlRequest,
+            allowRetry: method != "POST" || path == "/api/v1/sessions/sync"
+        )
 
         switch httpResponse.statusCode {
         case 200 ..< 300, 404:
@@ -238,6 +218,42 @@ struct GymAPIClient: Sendable {
             let message = (try? JSONDecoder().decode(APIErrorEnvelopeDTO.self, from: data).error.message)
                 ?? HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
             throw GymAPIError.serverError(statusCode: httpResponse.statusCode, message: message)
+        }
+    }
+
+    /// Retries once after 1.5s on transient wakeup errors (502/503/504 or timeout/connection drop)
+    /// so Azure Container Apps scale-from-zero cold starts feel seamless.
+    private func executeWithColdStartRetry(
+        urlRequest: URLRequest,
+        allowRetry: Bool
+    ) async throws -> (Data, HTTPURLResponse) {
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                let (rawData, response) = try await URLSession.shared.data(for: urlRequest)
+                guard let cast = response as? HTTPURLResponse else {
+                    throw GymAPIError.network("Unexpected non-HTTP response.")
+                }
+                if allowRetry && attempt == 1 && (cast.statusCode == 502 || cast.statusCode == 503 || cast.statusCode == 504) {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    continue
+                }
+                return (rawData, cast)
+            } catch let error as GymAPIError {
+                throw error
+            } catch let urlError as URLError {
+                let isTransient = urlError.code == .timedOut
+                    || urlError.code == .networkConnectionLost
+                    || urlError.code == .cannotConnectToHost
+                if allowRetry && attempt == 1 && isTransient {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    continue
+                }
+                throw GymAPIError.network(urlError.localizedDescription)
+            } catch {
+                throw GymAPIError.network(error.localizedDescription)
+            }
         }
     }
 

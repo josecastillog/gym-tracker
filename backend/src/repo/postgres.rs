@@ -585,6 +585,43 @@ impl GymRepository for PostgresRepo {
         }))
     }
 
+    async fn prune_expired_oauth_records(&self) -> AppResult<u64> {
+        let deleted_codes = sqlx::query(
+            r#"
+            delete from public.oauth_authorization_codes
+            where expires_at < now() - interval '1 hour'
+               or (used_at is not null and used_at < now() - interval '1 hour')
+            "#,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        let deleted_refresh = sqlx::query(
+            r#"
+            delete from public.oauth_refresh_tokens
+            where expires_at < now() - interval '1 day'
+               or (revoked_at is not null and revoked_at < now() - interval '1 day')
+            "#,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        let deleted_tokens = sqlx::query(
+            r#"
+            delete from public.api_tokens
+            where expires_at is not null
+              and expires_at < now() - interval '1 day'
+            "#,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(deleted_codes + deleted_refresh + deleted_tokens)
+    }
+
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {
         let rows = sqlx::query(
             r#"
