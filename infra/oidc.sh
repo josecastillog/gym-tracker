@@ -35,12 +35,20 @@ az role assignment create \
   --role Contributor \
   --scope "/subscriptions/$SUBSCRIPTION_ID/resourceGroups/$AZ_RG" >/dev/null
 
-echo "==> Ensuring GitHub OIDC federated credential for $GITHUB_REPO (main)..."
+echo "==> Ensuring GitHub OIDC federated credentials for $GITHUB_REPO (main + production environment)..."
 if ! az ad app federated-credential show --id "$APP_ID" --federated-credential-id "github-main" >/dev/null 2>&1; then
   az ad app federated-credential create --id "$APP_ID" --parameters "{
     \"name\": \"github-main\",
     \"issuer\": \"https://token.actions.githubusercontent.com\",
     \"subject\": \"repo:${GITHUB_REPO}:ref:refs/heads/main\",
+    \"audiences\": [\"api://AzureADTokenExchange\"]
+  }" >/dev/null
+fi
+if ! az ad app federated-credential show --id "$APP_ID" --federated-credential-id "github-production" >/dev/null 2>&1; then
+  az ad app federated-credential create --id "$APP_ID" --parameters "{
+    \"name\": \"github-production\",
+    \"issuer\": \"https://token.actions.githubusercontent.com\",
+    \"subject\": \"repo:${GITHUB_REPO}:environment:production\",
     \"audiences\": [\"api://AzureADTokenExchange\"]
   }" >/dev/null
 fi
