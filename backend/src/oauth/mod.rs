@@ -328,6 +328,13 @@ async fn register_client(
         );
     }
 
+    tracing::info!(
+        client_id = %client.client_id,
+        client_name = %client.client_name,
+        auth_method = %client.token_endpoint_auth_method,
+        "Registered OAuth client"
+    );
+
     let resp = DynamicClientRegistrationResponse {
         client_id,
         client_secret: raw_secret,
@@ -482,6 +489,12 @@ async fn authorize_post(
             Some("Failed to issue authorization code. Please try again."),
         );
     }
+
+    tracing::info!(
+        client_id = %validated.client.client_id,
+        client_name = %validated.client.client_name,
+        "Issued OAuth authorization code"
+    );
 
     let mut pairs = vec![("code", raw_code.as_str())];
     if let Some(ref st) = validated.state {
@@ -724,7 +737,7 @@ fn render_authorize_page(
       font-size: 13px;
       margin-bottom: 16px;
     }}
-    .actions {{ display: flex; gap: 10px; }}
+    .actions {{ display: flex; flex-direction: row-reverse; gap: 10px; }}
     button {{
       flex: 1;
       padding: 12px 14px;
@@ -759,8 +772,8 @@ fn render_authorize_page(
       <label for="access_key">Your MCP Bearer Token (bootstrap-mcp-token)</label>
       <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" autofocus />
       <div class="actions">
-        <button class="deny" type="submit" name="action" value="deny">Deny</button>
         <button class="approve" type="submit" name="action" value="approve">Approve &amp; Connect</button>
+        <button class="deny" type="submit" name="action" value="deny">Deny</button>
       </div>
     </form>
   </main>
@@ -775,11 +788,12 @@ fn render_authorize_page(
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Note: Do not set `form-action 'self'` here — browsers enforce `form-action` on the
+    // 302 redirect target of a form POST, which would block redirecting back to the external
+    // OAuth client's callback URL.
     headers.insert(
         CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
-        ),
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'"),
     );
     headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
     resp
@@ -1068,6 +1082,12 @@ async fn issue_oauth_tokens(state: &OAuthState, client: &OAuthClient, user_id: U
             "Failed to issue refresh token",
         );
     }
+
+    tracing::info!(
+        client_id = %client.client_id,
+        client_name = %client.client_name,
+        "Issued OAuth MCP access and refresh tokens"
+    );
 
     let mut resp = (
         StatusCode::OK,

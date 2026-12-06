@@ -487,6 +487,13 @@ async fn mcp_oauth21_discovery_dcr_pkce_and_refresh_flow() {
         .await
         .unwrap();
     assert_eq!(auth_get.status(), StatusCode::OK);
+    let csp = auth_get
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(!csp.contains("form-action"));
     let html_bytes = auth_get.into_body().collect().await.unwrap().to_bytes();
     let html = String::from_utf8_lossy(&html_bytes);
     assert!(html.contains("Authorize Gemini"));
