@@ -320,19 +320,21 @@ struct PlanDayDetailView: View {
         .background(AppTheme.canvas)
         .navigationTitle(currentDay.name)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showingAddExercise = true
                 } label: {
                     Image(systemName: "plus")
                 }
+            }
 
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Delete \(currentDay.name)", systemImage: "trash", role: .destructive) {
                         showingDeleteConfirm = true
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
             }
         }

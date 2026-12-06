@@ -1,20 +1,36 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 
 struct ActiveWorkoutView: View {
     @Environment(GymStore.self) private var store
     let session: WorkoutSession
+
+    @AppStorage("plainsets_default_rest_seconds") private var defaultRestSeconds = 90
+    @AppStorage("plainsets_auto_rest") private var autoStartRest = true
 
     @State private var showingFinishSheet = false
     @State private var showingDiscardConfirm = false
     @State private var showingAddExercise = false
     @State private var selectedExerciseForProgress: Exercise?
     @State private var blockToSwap: SessionExerciseBlock?
+    @State private var restEndDate: Date?
+    @State private var didAlertRestComplete = false
+
+    private static let restNotificationId = "plainsets.rest.timer"
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 16) {
-                LiveWorkoutSummaryCard(session: session)
+                LiveWorkoutSummaryCard(
+                    session: session,
+                    defaultRestSeconds: defaultRestSeconds,
+                    autoStartRest: $autoStartRest,
+                    onSelectRestPreset: { seconds in
+                        defaultRestSeconds = seconds
+                        startRest(seconds: seconds)
+                    }
+                )
 
                 ForEach(session.blocks) { block in
                     ExerciseWorkoutCard(
@@ -26,6 +42,11 @@ struct ActiveWorkoutView: View {
                         },
                         onTapSwap: {
                             blockToSwap = block
+                        },
+                        onSetCompleted: {
+                            if autoStartRest {
+                                startRest(seconds: defaultRestSeconds)
+                            }
                         }
                     )
                 }
@@ -48,6 +69,19 @@ struct ActiveWorkoutView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppTheme.canvas)
+        .safeAreaInset(edge: .bottom) {
+            if let endDate = restEndDate {
+                FloatingRestTimerBar(
+                    endDate: endDate,
+                    didAlertRestComplete: $didAlertRestComplete,
+                    onAdjust: { delta in adjustRest(by: delta) },
+                    onDismiss: { cancelRest() }
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -78,11 +112,17 @@ struct ActiveWorkoutView: View {
         }
         .confirmationDialog("Discard this workout?", isPresented: $showingDiscardConfirm, titleVisibility: .visible) {
             Button("Discard Workout", role: .destructive) {
+                cancelRest()
                 store.discardActiveSession()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("All sets logged in this session will be lost.")
+        }
+        .onDisappear {
+            if store.activeSession == nil {
+                cancelRestNotification()
+            }
         }
         .sheet(item: $selectedExerciseForProgress) { exercise in
             ExerciseProgressSheet(exercise: exercise)
@@ -101,13 +141,70 @@ struct ActiveWorkoutView: View {
             }
         }
     }
+
+    private func startRest(seconds: Int) {
+        let end = Date().addingTimeInterval(TimeInterval(seconds))
+        withAnimation(.snappy(duration: 0.2)) {
+            didAlertRestComplete = false
+            restEndDate = end
+        }
+        scheduleRestNotification(seconds: TimeInterval(seconds))
+    }
+
+    private func adjustRest(by delta: TimeInterval) {
+        guard let current = restEndDate else { return }
+        let updated = current.addingTimeInterval(delta)
+        let remaining = updated.timeIntervalSinceNow
+        if remaining <= 0 {
+            cancelRest()
+        } else {
+            withAnimation(.snappy(duration: 0.2)) {
+                didAlertRestComplete = false
+                restEndDate = updated
+            }
+            scheduleRestNotification(seconds: remaining)
+        }
+    }
+
+    private func cancelRest() {
+        withAnimation(.snappy(duration: 0.2)) {
+            restEndDate = nil
+            didAlertRestComplete = false
+        }
+        cancelRestNotification()
+    }
+
+    private func scheduleRestNotification(seconds: TimeInterval) {
+        let interval = max(1, seconds)
+        let notifId = Self.restNotificationId
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            if settings.authorizationStatus == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+            }
+            center.removePendingNotificationRequests(withIdentifiers: [notifId])
+            let content = UNMutableNotificationContent()
+            content.title = "Rest Complete"
+            content.body = "Time for your next set."
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+            let request = UNNotificationRequest(identifier: notifId, content: content, trigger: trigger)
+            try? await center.add(request)
+        }
+    }
+
+    private func cancelRestNotification() {
+        UNUserNotificationCenter.current()
+            .removePendingNotificationRequests(withIdentifiers: [Self.restNotificationId])
+    }
 }
 
 private struct LiveWorkoutSummaryCard: View {
     let session: WorkoutSession
-
-    @State private var restEndDate: Date?
-    @State private var didAlertRestComplete = false
+    let defaultRestSeconds: Int
+    @Binding var autoStartRest: Bool
+    let onSelectRestPreset: (Int) -> Void
 
     private var progress: Double {
         guard session.totalPlannedSetCount > 0 else { return 0 }
@@ -145,74 +242,25 @@ private struct LiveWorkoutSummaryCard: View {
 
             Divider()
 
-            restTimerRow
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
-    }
-
-    @ViewBuilder
-    private var restTimerRow: some View {
-        if let endDate = restEndDate {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let remaining = Int(ceil(endDate.timeIntervalSince(context.date)))
-                let isFinished = remaining <= 0
-                HStack(spacing: 8) {
-                    Image(systemName: isFinished ? "checkmark.circle.fill" : "timer")
-                        .font(.subheadline)
-                        .foregroundStyle(AppTheme.accent)
-
-                    if isFinished {
-                        Text("Rest complete")
-                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                            .foregroundStyle(AppTheme.accent)
-                    } else {
-                        Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
-                            .font(.system(.subheadline, design: .rounded, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.primary)
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.snappy(duration: 0.15)) {
+                        autoStartRest.toggle()
                     }
-
-                    Spacer()
-
-                    if !isFinished {
-                        restAdjustButton("-15s") {
-                            adjustRest(by: -15)
-                        }
-                        restAdjustButton("+30s") {
-                            adjustRest(by: 30)
-                        }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "timer")
+                        Text(autoStartRest ? "Auto" : "Manual")
                     }
-
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            restEndDate = nil
-                            didAlertRestComplete = false
-                        }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
-                            .background(AppTheme.surfaceElevated, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .onChange(of: isFinished) { _, done in
-                    if done && !didAlertRestComplete {
-                        didAlertRestComplete = true
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    }
-                }
-            }
-        } else {
-            HStack(spacing: 8) {
-                Label("Rest", systemImage: "timer")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(autoStartRest ? AppTheme.accentSoft : AppTheme.surfaceElevated, in: Capsule())
+                    .foregroundStyle(autoStartRest ? AppTheme.accent : .secondary)
+                }
+                .buttonStyle(.plain)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 restPresetButton("60s", seconds: 60)
                 restPresetButton("90s", seconds: 90)
@@ -220,47 +268,96 @@ private struct LiveWorkoutSummaryCard: View {
                 restPresetButton("3m", seconds: 180)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
     }
 
     private func restPresetButton(_ title: String, seconds: Int) -> some View {
-        Button {
-            withAnimation(.snappy(duration: 0.2)) {
-                didAlertRestComplete = false
-                restEndDate = Date().addingTimeInterval(TimeInterval(seconds))
-            }
+        let isDefault = defaultRestSeconds == seconds
+        return Button {
+            onSelectRestPreset(seconds)
         } label: {
             Text(title)
                 .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(isDefault ? AppTheme.accentSoft : AppTheme.surfaceElevated, in: Capsule())
+                .foregroundStyle(isDefault ? AppTheme.accent : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct FloatingRestTimerBar: View {
+    let endDate: Date
+    @Binding var didAlertRestComplete: Bool
+    let onAdjust: (TimeInterval) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let remaining = Int(ceil(endDate.timeIntervalSince(context.date)))
+            let isFinished = remaining <= 0
+            HStack(spacing: 10) {
+                Image(systemName: isFinished ? "checkmark.circle.fill" : "timer")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.accent)
+
+                if isFinished {
+                    Text("Rest complete")
+                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        .foregroundStyle(AppTheme.accent)
+                } else {
+                    Text("Rest")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+                        .font(.system(.headline, design: .rounded, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.primary)
+                }
+
+                Spacer()
+
+                if !isFinished {
+                    adjustButton("-15s") { onAdjust(-15) }
+                    adjustButton("+30s") { onAdjust(30) }
+                }
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .background(AppTheme.surfaceElevated, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(AppTheme.accent.opacity(0.45), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+            .onChange(of: isFinished) { _, done in
+                if done && !didAlertRestComplete {
+                    didAlertRestComplete = true
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                }
+            }
+        }
+    }
+
+    private func adjustButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
+                .padding(.horizontal, 9)
                 .padding(.vertical, 5)
                 .background(AppTheme.surfaceElevated, in: Capsule())
                 .foregroundStyle(.primary)
         }
         .buttonStyle(.plain)
-    }
-
-    private func restAdjustButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(.caption2, design: .rounded, weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(AppTheme.surfaceElevated, in: Capsule())
-                .foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func adjustRest(by delta: TimeInterval) {
-        guard let current = restEndDate else { return }
-        let updated = current.addingTimeInterval(delta)
-        if updated <= .now {
-            restEndDate = nil
-            didAlertRestComplete = false
-        } else {
-            restEndDate = updated
-            didAlertRestComplete = false
-        }
     }
 }
 
@@ -271,6 +368,7 @@ private struct ExerciseWorkoutCard: View {
     let bumpSuggestion: GymStore.WeightBumpSuggestion?
     let onTapHistory: () -> Void
     let onTapSwap: () -> Void
+    let onSetCompleted: () -> Void
 
     private var unitLabel: String {
         (block.sets.first?.unit ?? block.exercise.defaultUnit).rawValue.uppercased()
@@ -405,7 +503,11 @@ private struct ExerciseWorkoutCard: View {
                     Divider()
                         .padding(.leading, 56)
                 }
-                MinimalSetRow(blockId: block.id, entry: entry)
+                MinimalSetRow(
+                    blockId: block.id,
+                    entry: entry,
+                    onSetCompleted: onSetCompleted
+                )
                     .contextMenu {
                         if block.sets.count > 1 {
                             Button("Remove Set", systemImage: "trash", role: .destructive) {
@@ -453,6 +555,7 @@ private struct MinimalSetRow: View {
     @Environment(GymStore.self) private var store
     let blockId: UUID
     let entry: LoggedSet
+    let onSetCompleted: () -> Void
 
     @State private var weightText: String
     @State private var repsText: String
@@ -463,9 +566,10 @@ private struct MinimalSetRow: View {
         case reps
     }
 
-    init(blockId: UUID, entry: LoggedSet) {
+    init(blockId: UUID, entry: LoggedSet, onSetCompleted: @escaping () -> Void) {
         self.blockId = blockId
         self.entry = entry
+        self.onSetCompleted = onSetCompleted
         _weightText = State(initialValue: Self.formatWeight(entry.weight))
         _repsText = State(initialValue: "\(entry.reps)")
     }
@@ -486,8 +590,12 @@ private struct MinimalSetRow: View {
             // Set number (tap to toggle logged/unlogged)
             Button {
                 focusedField = nil
+                let becomingCompleted = !entry.isCompleted
                 withAnimation(.snappy(duration: 0.15)) {
-                    store.updateSet(blockId: blockId, setId: entry.id, isCompleted: !entry.isCompleted)
+                    store.updateSet(blockId: blockId, setId: entry.id, isCompleted: becomingCompleted)
+                }
+                if becomingCompleted && !entry.isWarmup {
+                    onSetCompleted()
                 }
             } label: {
                 Text("\(entry.setNumber)")
@@ -534,6 +642,7 @@ private struct MinimalSetRow: View {
             HStack(spacing: 0) {
                 Button {
                     focusedField = nil
+                    let wasCompleted = entry.isCompleted
                     withAnimation(.snappy(duration: 0.15)) {
                         store.updateSet(
                             blockId: blockId,
@@ -541,6 +650,9 @@ private struct MinimalSetRow: View {
                             reps: max(0, entry.reps - 1),
                             isCompleted: true
                         )
+                    }
+                    if !wasCompleted && !entry.isWarmup {
+                        onSetCompleted()
                     }
                 } label: {
                     Image(systemName: "minus")
@@ -581,6 +693,7 @@ private struct MinimalSetRow: View {
 
                 Button {
                     focusedField = nil
+                    let wasCompleted = entry.isCompleted
                     withAnimation(.snappy(duration: 0.15)) {
                         store.updateSet(
                             blockId: blockId,
@@ -588,6 +701,9 @@ private struct MinimalSetRow: View {
                             reps: entry.reps + 1,
                             isCompleted: true
                         )
+                    }
+                    if !wasCompleted && !entry.isWarmup {
+                        onSetCompleted()
                     }
                 } label: {
                     Image(systemName: "plus")

@@ -313,20 +313,22 @@ private struct SessionDetailView: View {
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItemGroup(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button(isEditing ? "Done" : "Edit") {
                             withAnimation(.snappy(duration: 0.2)) {
                                 isEditing.toggle()
                             }
                         }
                         .fontWeight(isEditing ? .semibold : .regular)
+                    }
 
+                    ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             Button("Delete Workout", systemImage: "trash", role: .destructive) {
                                 showingDeleteConfirm = true
                             }
                         } label: {
-                            Image(systemName: "ellipsis.circle")
+                            Image(systemName: "ellipsis")
                         }
                     }
                 }
