@@ -335,6 +335,77 @@ final class GymStore {
         return "Last: \(weightStr) \(first.unit.rawValue) · \(repsStr)"
     }
 
+    struct WeightBumpSuggestion: Equatable {
+        let priorWeight: Double
+        let delta: Double
+        let targetWeight: Double
+        let unit: WeightUnit
+        let targetRepMin: Int
+        let targetRepMax: Int
+        let reason: String
+
+        var formattedTargetWeight: String {
+            Self.formatNumber(targetWeight)
+        }
+
+        var formattedDelta: String {
+            Self.formatNumber(delta)
+        }
+
+        private static func formatNumber(_ value: Double) -> String {
+            value.truncatingRemainder(dividingBy: 1) == 0
+                ? String(Int(value))
+                : String(format: "%.1f", value)
+        }
+    }
+
+    func suggestedWeightIncrement(for exercise: Exercise, unit: WeightUnit) -> Double {
+        let lower = exercise.name.lowercased()
+        let isHeavyLowerCompound = lower.contains("squat")
+            || lower.contains("deadlift")
+            || lower.contains("leg press")
+
+        switch unit {
+        case .lb:
+            return isHeavyLowerCompound ? 10 : 5
+        case .kg:
+            return isHeavyLowerCompound ? 5 : 2.5
+        }
+    }
+
+    func weightBumpSuggestion(for prescribed: PrescribedExercise) -> WeightBumpSuggestion? {
+        guard case .increaseWeight(let reason) = progressionStatus(for: prescribed),
+              let block = latestCompletedBlock(for: prescribed.exercise.id),
+              let first = block.completedWorkingSets.first,
+              first.weight > 0 else {
+            return nil
+        }
+
+        let delta = suggestedWeightIncrement(for: prescribed.exercise, unit: first.unit)
+        return WeightBumpSuggestion(
+            priorWeight: first.weight,
+            delta: delta,
+            targetWeight: first.weight + delta,
+            unit: first.unit,
+            targetRepMin: prescribed.targetRepMin,
+            targetRepMax: prescribed.targetRepMax,
+            reason: reason
+        )
+    }
+
+    func applyWeightBump(to blockId: UUID, newWeight: Double, resetRepsTo repMin: Int) {
+        guard var session = activeSession,
+              let bIdx = session.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+
+        for sIdx in session.blocks[bIdx].sets.indices where !session.blocks[bIdx].sets[sIdx].isCompleted {
+            session.blocks[bIdx].sets[sIdx].weight = max(0, newWeight)
+            session.blocks[bIdx].sets[sIdx].reps = max(1, repMin)
+        }
+
+        activeSession = session
+        persistCache()
+    }
+
     func progressionStatus(for prescribed: PrescribedExercise) -> ProgressionStatus {
         guard let block = latestCompletedBlock(for: prescribed.exercise.id) else {
             return .unlogged

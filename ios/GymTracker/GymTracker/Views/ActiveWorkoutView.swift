@@ -18,6 +18,7 @@ struct ActiveWorkoutView: View {
                     ExerciseWorkoutCard(
                         block: block,
                         lastSummary: store.lastSessionSummary(for: block.exercise.id),
+                        bumpSuggestion: block.prescription.flatMap { store.weightBumpSuggestion(for: $0) },
                         onTapHistory: {
                             selectedExerciseForProgress = block.exercise
                         }
@@ -132,10 +133,16 @@ private struct ExerciseWorkoutCard: View {
     @Environment(GymStore.self) private var store
     let block: SessionExerciseBlock
     let lastSummary: String?
+    let bumpSuggestion: GymStore.WeightBumpSuggestion?
     let onTapHistory: () -> Void
 
     private var unitLabel: String {
         (block.sets.first?.unit ?? block.exercise.defaultUnit).rawValue.uppercased()
+    }
+
+    private var hasAppliedBump: Bool {
+        guard let bump = bumpSuggestion else { return false }
+        return !block.sets.contains { !$0.isCompleted && $0.weight < bump.targetWeight }
     }
 
     var body: some View {
@@ -171,7 +178,52 @@ private struct ExerciseWorkoutCard: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 16)
-            .padding(.bottom, 14)
+            .padding(.bottom, bumpSuggestion == nil ? 14 : 10)
+
+            if let bump = bumpSuggestion {
+                HStack(spacing: 10) {
+                    Image(systemName: hasAppliedBump ? "checkmark.circle.fill" : "arrow.up.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.accent)
+
+                    if hasAppliedBump {
+                        Text("Bumped to \(bump.formattedTargetWeight) \(bump.unit.rawValue) · build \(bump.targetRepMin)–\(bump.targetRepMax) reps")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    } else {
+                        Text("Ready to bump")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                store.applyWeightBump(
+                                    to: block.id,
+                                    newWeight: bump.targetWeight,
+                                    resetRepsTo: bump.targetRepMin
+                                )
+                            }
+                        } label: {
+                            Text("Use \(bump.formattedTargetWeight) \(bump.unit.rawValue) (+\(bump.formattedDelta))")
+                                .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(AppTheme.accent, in: Capsule())
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(AppTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
 
             // 3-Column Header: SET | LB | REPS
             HStack(spacing: 12) {

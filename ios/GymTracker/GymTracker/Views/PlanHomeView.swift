@@ -260,7 +260,11 @@ struct PlanDayDetailView: View {
                                             .foregroundStyle(.secondary)
                                     }
 
-                                    if case .increaseWeight(let msg) = status {
+                                    if let bump = store.weightBumpSuggestion(for: item) {
+                                        Text("Ready ↑ · Try \(bump.formattedTargetWeight) \(bump.unit.rawValue) (+\(bump.formattedDelta))")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    } else if case .increaseWeight(let msg) = status {
                                         Text(msg)
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(AppTheme.accent)
