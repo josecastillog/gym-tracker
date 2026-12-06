@@ -63,5 +63,14 @@ resource allowAzureFirewall 'Microsoft.DBforPostgreSQL/flexibleServers/firewallR
   }
 }
 
+resource allowPgcrypto 'Microsoft.DBforPostgreSQL/flexibleServers/configurations@2024-08-01' = {
+  parent: postgresServer
+  name: 'azure.extensions'
+  properties: {
+    value: 'PGCRYPTO'
+    source: 'user-override'
+  }
+}
+
 output fqdn string = postgresServer.properties.fullyQualifiedDomainName
 output databaseName string = database.name
