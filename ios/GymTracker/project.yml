@@ -12,6 +12,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.GymTracker
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: PlainSets
         SWIFT_VERSION: "6.0"
         INFOPLIST_FILE: GymTracker/Info.plist
         GENERATE_INFOPLIST_FILE: NO

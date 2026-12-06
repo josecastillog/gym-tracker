@@ -21,6 +21,7 @@
 		A10000120000000000000001 /* LocalCacheStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000130000000000000001 /* LocalCacheStore.swift */; };
 		A10000130000000000000001 /* GymAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* GymAPIClient.swift */; };
 		A10000140000000000000001 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000150000000000000001 /* SettingsSheet.swift */; };
+		A10000150000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000160000000000000001 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,6 +41,7 @@
 		A20000130000000000000001 /* LocalCacheStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCacheStore.swift; sourceTree = "<group>"; };
 		A20000140000000000000001 /* GymAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymAPIClient.swift; sourceTree = "<group>"; };
 		A20000150000000000000001 /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
+		A20000160000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +66,7 @@
 		A40000020000000000000001 /* GymTracker */ = {
 			isa = PBXGroup;
 			children = (
+				A20000160000000000000001 /* Assets.xcassets */,
 				A20000010000000000000001 /* GymTrackerApp.swift */,
 				A20000100000000000000001 /* Info.plist */,
 				A40000040000000000000001 /* Models */,
@@ -132,6 +135,7 @@
 			buildPhases = (
 				A50000020000000000000001 /* Sources */,
 				A30000010000000000000001 /* Frameworks */,
+				A50000030000000000000001 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -169,6 +173,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A50000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000150000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A50000020000000000000001 /* Sources */ = {
@@ -220,6 +235,7 @@
 		A80000030000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 24H428V334;
@@ -238,6 +254,7 @@
 		A80000040000000000000001 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 24H428V334;
