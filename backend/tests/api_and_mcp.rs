@@ -15,6 +15,7 @@ use gym_tracker_api::{
     api::build_router,
     auth::{SCOPE_API, SCOPE_MCP, hash_token},
     config::{AllowedHostsConfig, DEFAULT_PERSONAL_USER_ID},
+    oauth::pkce_s256,
     repo::{GymRepository, memory::InMemoryRepo},
 };
 
@@ -369,4 +370,309 @@ async fn mcp_stateless_endpoint_enforces_scope_and_executes_tools() {
     let text = call_body["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("Full Body Split"));
     assert!(text.contains("DAY A"));
+}
+
+#[tokio::test]
+async fn mcp_oauth21_discovery_dcr_pkce_and_refresh_flow() {
+    let (app, _, mcp_token) = setup_test_app().await;
+
+    // 1. Unauthenticated /mcp returns 401 with RFC 9728 WWW-Authenticate header
+    let challenge_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::HOST, "gym.example.com")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(challenge_res.status(), StatusCode::UNAUTHORIZED);
+    let www_auth = challenge_res
+        .headers()
+        .get(header::WWW_AUTHENTICATE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        www_auth.contains(
+            "resource_metadata=\"https://gym.example.com/.well-known/oauth-protected-resource\""
+        ),
+        "unexpected WWW-Authenticate: {www_auth}"
+    );
+
+    // 2. Protected resource & authorization server discovery metadata
+    let prm_res = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/oauth-protected-resource")
+                .header(header::HOST, "gym.example.com")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prm_res.status(), StatusCode::OK);
+    let prm = read_json(prm_res).await;
+    assert_eq!(prm["resource"], "https://gym.example.com/mcp");
+    assert_eq!(prm["authorization_servers"][0], "https://gym.example.com");
+
+    let asm_res = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/oauth-authorization-server")
+                .header(header::HOST, "gym.example.com")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(asm_res.status(), StatusCode::OK);
+    let asm = read_json(asm_res).await;
+    assert_eq!(asm["issuer"], "https://gym.example.com");
+    assert_eq!(
+        asm["authorization_endpoint"],
+        "https://gym.example.com/oauth/authorize"
+    );
+    assert_eq!(asm["token_endpoint"], "https://gym.example.com/oauth/token");
+    assert_eq!(
+        asm["registration_endpoint"],
+        "https://gym.example.com/oauth/register"
+    );
+    assert_eq!(asm["code_challenge_methods_supported"][0], "S256");
+
+    // 3. Dynamic Client Registration (RFC 7591)
+    let redirect_uri = "https://gemini.google.com/oauth/callback";
+    let reg_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "client_name": "Gemini",
+                        "redirect_uris": [redirect_uri],
+                        "token_endpoint_auth_method": "none"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reg_res.status(), StatusCode::CREATED);
+    let reg = read_json(reg_res).await;
+    let client_id = reg["client_id"].as_str().unwrap().to_string();
+    assert!(client_id.starts_with("gt_client_"));
+
+    // 4. GET /oauth/authorize renders HTML consent page
+    let code_verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk_extra_entropy";
+    let code_challenge = pkce_s256(code_verifier);
+    let auth_get = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&code_challenge={code_challenge}&code_challenge_method=S256&state=state123&scope=mcp"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auth_get.status(), StatusCode::OK);
+    let html_bytes = auth_get.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8_lossy(&html_bytes);
+    assert!(html.contains("Authorize Gemini"));
+
+    // 5. POST /oauth/authorize rejects wrong key and approves valid MCP key
+    let bad_auth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/authorize")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&code_challenge={code_challenge}&code_challenge_method=S256&state=state123&scope=mcp&action=approve&access_key=wrong"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_auth.status(), StatusCode::UNAUTHORIZED);
+
+    let approve_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/authorize")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&code_challenge={code_challenge}&code_challenge_method=S256&state=state123&scope=mcp&action=approve&access_key={mcp_token}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(approve_res.status(), StatusCode::FOUND);
+    let location = approve_res
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(location.starts_with("https://gemini.google.com/oauth/callback?"));
+    assert!(location.contains("state=state123"));
+    let code = location
+        .split('?')
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("code="))
+        .unwrap()
+        .to_string();
+    assert!(code.starts_with("gt_code_"));
+
+    // 6. Exchange authorization code with valid PKCE code_verifier
+    let token_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&client_id={client_id}&code_verifier={code_verifier}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(token_res.status(), StatusCode::OK);
+    let token_body = read_json(token_res).await;
+    assert_eq!(token_body["token_type"], "Bearer");
+    assert_eq!(token_body["scope"], "mcp");
+    let oauth_access_token = token_body["access_token"].as_str().unwrap().to_string();
+    let refresh_token = token_body["refresh_token"].as_str().unwrap().to_string();
+
+    // Replaying the same authorization code must fail
+    let replay_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "grant_type=authorization_code&code={code}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&client_id={client_id}&code_verifier={code_verifier}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_res.status(), StatusCode::BAD_REQUEST);
+
+    // 7. OAuth access token is isolated from /api/v1/* (403) and works on /mcp (200)
+    let api_denied = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/plan")
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {oauth_access_token}"),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_denied.status(), StatusCode::FORBIDDEN);
+
+    let call_plan = json!({
+        "jsonrpc": "2.0",
+        "id": 9,
+        "method": "tools/call",
+        "params": {
+            "name": "list_plan",
+            "arguments": {},
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": { "name": "gemini", "version": "1.0" },
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    });
+    let mcp_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::HOST, "gym.example.com")
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {oauth_access_token}"),
+                )
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "tools/call")
+                .header("Mcp-Name", "list_plan")
+                .body(Body::from(call_plan.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp_ok.status(), StatusCode::OK);
+    let mcp_body = read_json(mcp_ok).await;
+    assert!(
+        mcp_body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Full Body Split")
+    );
+
+    // 8. Refresh token rotates cleanly and invalidates the previous refresh token
+    let refresh_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "grant_type=refresh_token&refresh_token={refresh_token}&client_id={client_id}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refresh_res.status(), StatusCode::OK);
+    let refreshed = read_json(refresh_res).await;
+    let new_access_token = refreshed["access_token"].as_str().unwrap().to_string();
+    assert_ne!(new_access_token, oauth_access_token);
+
+    let reused_refresh = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "grant_type=refresh_token&refresh_token={refresh_token}&client_id={client_id}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reused_refresh.status(), StatusCode::BAD_REQUEST);
 }

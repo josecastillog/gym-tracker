@@ -1,11 +1,14 @@
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use uuid::Uuid;
 
 use gym_tracker_api::{
-    auth::{SCOPE_API, hash_token},
+    auth::{SCOPE_API, SCOPE_MCP, hash_token},
     config::DEFAULT_PERSONAL_USER_ID,
     domain::{
-        models::{SyncSessionInput, SyncSetInput, WeightUnit},
+        models::{
+            OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken, SyncSessionInput, SyncSetInput,
+            WeightUnit,
+        },
         plan_parser::parse_plan_text,
     },
     repo::{GymRepository, postgres::PostgresRepo},
@@ -139,4 +142,79 @@ async fn postgres_migrations_and_roundtrip_sync() {
         .find(|s| s.id == session_id)
         .expect("synced session");
     assert_eq!(synced.sets.len(), 2);
+
+    // OAuth 2.1 Postgres persistence roundtrip (client, auth code one-time consume, refresh rotate)
+    let client_id = format!("gt_client_pg_{}", Uuid::new_v4().simple());
+    let now = Utc::now();
+    let client = OAuthClient {
+        client_id: client_id.clone(),
+        client_secret_hash: None,
+        client_name: "Gemini CI".to_string(),
+        redirect_uris: vec!["https://gemini.google.com/oauth/callback".to_string()],
+        grant_types: vec![
+            "authorization_code".to_string(),
+            "refresh_token".to_string(),
+        ],
+        response_types: vec!["code".to_string()],
+        token_endpoint_auth_method: "none".to_string(),
+        scope: SCOPE_MCP.to_string(),
+        created_at: now,
+    };
+    repo.create_oauth_client(&client).await.unwrap();
+    let loaded_client = repo.get_oauth_client(&client_id).await.unwrap().unwrap();
+    assert_eq!(loaded_client.client_name, "Gemini CI");
+
+    let code_hash = hash_token(&format!("gt_code_{}", Uuid::new_v4()));
+    repo.create_oauth_auth_code(&OAuthAuthorizationCode {
+        code_hash: code_hash.clone(),
+        client_id: client_id.clone(),
+        user_id: DEFAULT_PERSONAL_USER_ID,
+        redirect_uri: "https://gemini.google.com/oauth/callback".to_string(),
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".to_string(),
+        code_challenge_method: "S256".to_string(),
+        scope: SCOPE_MCP.to_string(),
+        resource: None,
+        expires_at: now + Duration::minutes(5),
+        used_at: None,
+        created_at: now,
+    })
+    .await
+    .unwrap();
+    assert!(
+        repo.consume_oauth_auth_code(&code_hash)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        repo.consume_oauth_auth_code(&code_hash)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let ref_hash = hash_token(&format!("gt_ref_{}", Uuid::new_v4()));
+    repo.create_oauth_refresh_token(&OAuthRefreshToken {
+        token_hash: ref_hash.clone(),
+        client_id,
+        user_id: DEFAULT_PERSONAL_USER_ID,
+        scope: SCOPE_MCP.to_string(),
+        expires_at: now + Duration::days(30),
+        revoked_at: None,
+        created_at: now,
+    })
+    .await
+    .unwrap();
+    assert!(
+        repo.consume_oauth_refresh_token(&ref_hash)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        repo.consume_oauth_refresh_token(&ref_hash)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

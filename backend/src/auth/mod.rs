@@ -2,16 +2,20 @@ use std::sync::Arc;
 
 use axum::{
     extract::{FromRequestParts, Request, State},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::{
+        HeaderValue,
+        header::{AUTHORIZATION, WWW_AUTHENTICATE},
+        request::Parts,
+    },
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{error::AppError, repo::GymRepository};
+use crate::{error::AppError, oauth::resolve_public_origin, repo::GymRepository};
 
 pub const SCOPE_API: &str = "api";
 pub const SCOPE_MCP: &str = "mcp";
@@ -68,12 +72,44 @@ pub async fn require_bearer_auth(
     State(state): State<AuthMiddlewareState>,
     mut req: Request,
     next: Next,
-) -> Result<Response, AppError> {
+) -> Result<Response, Response> {
+    if state.required_scope == SCOPE_MCP && req.method() == axum::http::Method::OPTIONS {
+        let mut resp = axum::http::StatusCode::NO_CONTENT.into_response();
+        let headers = resp.headers_mut();
+        headers.insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        headers.insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static(
+                "Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id",
+            ),
+        );
+        return Ok(resp);
+    }
+
+    let origin = if state.required_scope == SCOPE_MCP {
+        Some(resolve_public_origin(req.headers()))
+    } else {
+        None
+    };
+
     let raw_header = req
         .headers()
         .get(AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| AppError::Unauthorized("Missing Authorization header".to_string()))?;
+        .ok_or_else(|| {
+            mcp_aware_auth_error(
+                AppError::Unauthorized("Missing Authorization header".to_string()),
+                origin.as_deref(),
+                false,
+            )
+        })?;
 
     let token = raw_header
         .strip_prefix("Bearer ")
@@ -81,15 +117,26 @@ pub async fn require_bearer_auth(
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or_else(|| {
-            AppError::Unauthorized("Authorization header must be `Bearer <token>`".to_string())
+            mcp_aware_auth_error(
+                AppError::Unauthorized("Authorization header must be `Bearer <token>`".to_string()),
+                origin.as_deref(),
+                false,
+            )
         })?;
 
     let token_hash = hash_token(token);
     let record = state
         .repo
         .verify_api_token(&token_hash)
-        .await?
-        .ok_or_else(|| AppError::Unauthorized("Invalid or revoked bearer token".to_string()))?;
+        .await
+        .map_err(IntoResponse::into_response)?
+        .ok_or_else(|| {
+            mcp_aware_auth_error(
+                AppError::Unauthorized("Invalid or revoked bearer token".to_string()),
+                origin.as_deref(),
+                false,
+            )
+        })?;
 
     let ctx = AuthContext {
         user_id: record.user_id,
@@ -98,14 +145,41 @@ pub async fn require_bearer_auth(
     };
 
     if !ctx.has_scope(state.required_scope) {
-        return Err(AppError::Forbidden(format!(
-            "Token does not include required `{}` scope",
-            state.required_scope
-        )));
+        return Err(mcp_aware_auth_error(
+            AppError::Forbidden(format!(
+                "Token does not include required `{}` scope",
+                state.required_scope
+            )),
+            origin.as_deref(),
+            true,
+        ));
     }
 
     req.extensions_mut().insert(ctx);
     Ok(next.run(req).await)
+}
+
+fn mcp_aware_auth_error(
+    err: AppError,
+    mcp_origin: Option<&str>,
+    insufficient_scope: bool,
+) -> Response {
+    let mut resp = err.into_response();
+    if let Some(origin) = mcp_origin {
+        let challenge = if insufficient_scope {
+            format!(
+                "Bearer error=\"insufficient_scope\", scope=\"{SCOPE_MCP}\", resource_metadata=\"{origin}/.well-known/oauth-protected-resource\""
+            )
+        } else {
+            format!(
+                "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\", scope=\"{SCOPE_MCP}\""
+            )
+        };
+        if let Ok(val) = HeaderValue::from_str(&challenge) {
+            resp.headers_mut().insert(WWW_AUTHENTICATE, val);
+        }
+    }
+    resp
 }
 
 #[cfg(test)]

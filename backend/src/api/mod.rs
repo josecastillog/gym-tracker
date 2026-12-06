@@ -25,6 +25,7 @@ use crate::{
     auth::{AuthMiddlewareState, SCOPE_API, SCOPE_MCP, require_bearer_auth},
     config::AllowedHostsConfig,
     mcp::server::GymMcpServer,
+    oauth::build_oauth_router,
     repo::GymRepository,
 };
 
@@ -94,6 +95,8 @@ pub fn build_router(
                 require_bearer_auth,
             ));
 
+    let oauth_router = build_oauth_router(repo.clone());
+
     let request_id_header = HeaderName::from_static("x-request-id");
 
     Router::new()
@@ -102,6 +105,7 @@ pub fn build_router(
         .nest("/api/v1", api_v1)
         .merge(mcp_router)
         .with_state(app_state)
+        .merge(oauth_router)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))
         .layer(TraceLayer::new_for_http())
         .layer(SetSensitiveHeadersLayer::new(once(AUTHORIZATION)))

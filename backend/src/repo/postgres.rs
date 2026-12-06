@@ -12,9 +12,9 @@ use uuid::Uuid;
 use crate::{
     domain::{
         models::{
-            ApiTokenMetadata, Exercise, PlanDay, PrescribedExercise, SetEntry, SyncSessionInput,
-            SyncSessionsResult, UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan,
-            WorkoutSession,
+            ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
+            PlanDay, PrescribedExercise, SetEntry, SyncSessionInput, SyncSessionsResult,
+            UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -351,6 +351,238 @@ impl GymRepository for PostgresRepo {
         .await?;
 
         Ok(row_to_token(&row))
+    }
+
+    async fn create_expiring_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+        expires_at: DateTime<Utc>,
+    ) -> AppResult<ApiTokenMetadata> {
+        let row = sqlx::query(
+            r#"
+            insert into public.api_tokens (user_id, name, token_hash, scopes, expires_at)
+            values ($1, $2, $3, $4, $5)
+            on conflict (user_id, name)
+            do update set
+              token_hash = excluded.token_hash,
+              scopes = excluded.scopes,
+              expires_at = excluded.expires_at,
+              revoked_at = null
+            returning id, user_id, name, scopes, last_used_at, expires_at, revoked_at, created_at
+            "#,
+        )
+        .bind(user_id)
+        .bind(name)
+        .bind(token_hash)
+        .bind(scopes)
+        .bind(expires_at)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(row_to_token(&row))
+    }
+
+    async fn create_oauth_client(&self, client: &OAuthClient) -> AppResult<OAuthClient> {
+        let row = sqlx::query(
+            r#"
+            insert into public.oauth_clients (
+              client_id,
+              client_secret_hash,
+              client_name,
+              redirect_uris,
+              grant_types,
+              response_types,
+              token_endpoint_auth_method,
+              scope
+            )
+            values ($1, $2, $3, $4, $5, $6, $7, $8)
+            returning
+              client_id,
+              client_secret_hash,
+              client_name,
+              redirect_uris,
+              grant_types,
+              response_types,
+              token_endpoint_auth_method,
+              scope,
+              created_at
+            "#,
+        )
+        .bind(&client.client_id)
+        .bind(&client.client_secret_hash)
+        .bind(&client.client_name)
+        .bind(&client.redirect_uris)
+        .bind(&client.grant_types)
+        .bind(&client.response_types)
+        .bind(&client.token_endpoint_auth_method)
+        .bind(&client.scope)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(row_to_oauth_client(&row))
+    }
+
+    async fn get_oauth_client(&self, client_id: &str) -> AppResult<Option<OAuthClient>> {
+        let row = sqlx::query(
+            r#"
+            select
+              client_id,
+              client_secret_hash,
+              client_name,
+              redirect_uris,
+              grant_types,
+              response_types,
+              token_endpoint_auth_method,
+              scope,
+              created_at
+            from public.oauth_clients
+            where client_id = $1
+            "#,
+        )
+        .bind(client_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.as_ref().map(row_to_oauth_client))
+    }
+
+    async fn create_oauth_auth_code(&self, code: &OAuthAuthorizationCode) -> AppResult<()> {
+        sqlx::query(
+            r#"
+            insert into public.oauth_authorization_codes (
+              code_hash,
+              client_id,
+              user_id,
+              redirect_uri,
+              code_challenge,
+              code_challenge_method,
+              scope,
+              resource,
+              expires_at
+            )
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "#,
+        )
+        .bind(&code.code_hash)
+        .bind(&code.client_id)
+        .bind(code.user_id)
+        .bind(&code.redirect_uri)
+        .bind(&code.code_challenge)
+        .bind(&code.code_challenge_method)
+        .bind(&code.scope)
+        .bind(&code.resource)
+        .bind(code.expires_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn consume_oauth_auth_code(
+        &self,
+        code_hash: &str,
+    ) -> AppResult<Option<OAuthAuthorizationCode>> {
+        let row = sqlx::query(
+            r#"
+            update public.oauth_authorization_codes
+            set used_at = now()
+            where code_hash = $1
+              and used_at is null
+              and expires_at > now()
+            returning
+              code_hash,
+              client_id,
+              user_id,
+              redirect_uri,
+              code_challenge,
+              code_challenge_method,
+              scope,
+              resource,
+              expires_at,
+              used_at,
+              created_at
+            "#,
+        )
+        .bind(code_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|r| OAuthAuthorizationCode {
+            code_hash: r.get("code_hash"),
+            client_id: r.get("client_id"),
+            user_id: r.get("user_id"),
+            redirect_uri: r.get("redirect_uri"),
+            code_challenge: r.get("code_challenge"),
+            code_challenge_method: r.get("code_challenge_method"),
+            scope: r.get("scope"),
+            resource: r.get("resource"),
+            expires_at: r.get("expires_at"),
+            used_at: r.get("used_at"),
+            created_at: r.get("created_at"),
+        }))
+    }
+
+    async fn create_oauth_refresh_token(&self, token: &OAuthRefreshToken) -> AppResult<()> {
+        sqlx::query(
+            r#"
+            insert into public.oauth_refresh_tokens (
+              token_hash,
+              client_id,
+              user_id,
+              scope,
+              expires_at
+            )
+            values ($1, $2, $3, $4, $5)
+            "#,
+        )
+        .bind(&token.token_hash)
+        .bind(&token.client_id)
+        .bind(token.user_id)
+        .bind(&token.scope)
+        .bind(token.expires_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
+    }
+
+    async fn consume_oauth_refresh_token(
+        &self,
+        token_hash: &str,
+    ) -> AppResult<Option<OAuthRefreshToken>> {
+        let row = sqlx::query(
+            r#"
+            update public.oauth_refresh_tokens
+            set revoked_at = now()
+            where token_hash = $1
+              and revoked_at is null
+              and expires_at > now()
+            returning
+              token_hash,
+              client_id,
+              user_id,
+              scope,
+              expires_at,
+              revoked_at,
+              created_at
+            "#,
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|r| OAuthRefreshToken {
+            token_hash: r.get("token_hash"),
+            client_id: r.get("client_id"),
+            user_id: r.get("user_id"),
+            scope: r.get("scope"),
+            expires_at: r.get("expires_at"),
+            revoked_at: r.get("revoked_at"),
+            created_at: r.get("created_at"),
+        }))
     }
 
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {
@@ -971,6 +1203,20 @@ fn row_to_token(row: &sqlx::postgres::PgRow) -> ApiTokenMetadata {
         last_used_at: row.get("last_used_at"),
         expires_at: row.get("expires_at"),
         revoked_at: row.get("revoked_at"),
+        created_at: row.get("created_at"),
+    }
+}
+
+fn row_to_oauth_client(row: &sqlx::postgres::PgRow) -> OAuthClient {
+    OAuthClient {
+        client_id: row.get("client_id"),
+        client_secret_hash: row.get("client_secret_hash"),
+        client_name: row.get("client_name"),
+        redirect_uris: row.get("redirect_uris"),
+        grant_types: row.get("grant_types"),
+        response_types: row.get("response_types"),
+        token_endpoint_auth_method: row.get("token_endpoint_auth_method"),
+        scope: row.get("scope"),
         created_at: row.get("created_at"),
     }
 }

@@ -8,8 +8,9 @@ use uuid::Uuid;
 use crate::{
     domain::{
         models::{
-            ApiTokenMetadata, Exercise, PlanDay, SyncSessionInput, SyncSessionsResult,
-            UpsertPlanDayExerciseInput, User, WorkoutPlan, WorkoutSession,
+            ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
+            PlanDay, SyncSessionInput, SyncSessionsResult, UpsertPlanDayExerciseInput, User,
+            WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -31,8 +32,30 @@ pub trait GymRepository: Send + Sync {
         token_hash: &str,
         scopes: &[String],
     ) -> AppResult<ApiTokenMetadata>;
+    async fn create_expiring_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+        expires_at: DateTime<Utc>,
+    ) -> AppResult<ApiTokenMetadata>;
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>>;
     async fn revoke_api_token(&self, user_id: Uuid, token_id: Uuid) -> AppResult<bool>;
+
+    // OAuth 2.1 for remote MCP clients (RFC 7591 + PKCE S256 + rotating refresh tokens)
+    async fn create_oauth_client(&self, client: &OAuthClient) -> AppResult<OAuthClient>;
+    async fn get_oauth_client(&self, client_id: &str) -> AppResult<Option<OAuthClient>>;
+    async fn create_oauth_auth_code(&self, code: &OAuthAuthorizationCode) -> AppResult<()>;
+    async fn consume_oauth_auth_code(
+        &self,
+        code_hash: &str,
+    ) -> AppResult<Option<OAuthAuthorizationCode>>;
+    async fn create_oauth_refresh_token(&self, token: &OAuthRefreshToken) -> AppResult<()>;
+    async fn consume_oauth_refresh_token(
+        &self,
+        token_hash: &str,
+    ) -> AppResult<Option<OAuthRefreshToken>>;
 
     // Plans & exercises
     async fn get_active_plan(&self, user_id: Uuid) -> AppResult<Option<WorkoutPlan>>;

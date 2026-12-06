@@ -8,9 +8,9 @@ use crate::{
     config::DEFAULT_PERSONAL_USER_ID,
     domain::{
         models::{
-            ApiTokenMetadata, Exercise, PlanDay, PrescribedExercise, SetEntry, SyncSessionInput,
-            SyncSessionsResult, UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan,
-            WorkoutSession,
+            ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
+            PlanDay, PrescribedExercise, SetEntry, SyncSessionInput, SyncSessionsResult,
+            UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -22,6 +22,9 @@ use crate::{
 struct MemoryState {
     users: HashMap<Uuid, User>,
     tokens_by_hash: HashMap<String, ApiTokenMetadata>,
+    oauth_clients: HashMap<String, OAuthClient>,
+    oauth_auth_codes: HashMap<String, OAuthAuthorizationCode>,
+    oauth_refresh_tokens: HashMap<String, OAuthRefreshToken>,
     exercises: Vec<Exercise>,
     plans: Vec<WorkoutPlan>,
     sessions: HashMap<Uuid, WorkoutSession>,
@@ -195,6 +198,96 @@ impl GymRepository for InMemoryRepo {
             .tokens_by_hash
             .insert(token_hash.to_string(), record.clone());
         Ok(record)
+    }
+
+    async fn create_expiring_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+        expires_at: DateTime<Utc>,
+    ) -> AppResult<ApiTokenMetadata> {
+        let mut state = self.state.write().unwrap();
+        state
+            .tokens_by_hash
+            .retain(|_, v| !(v.user_id == user_id && v.name == name));
+
+        let record = ApiTokenMetadata {
+            id: Uuid::new_v4(),
+            user_id,
+            name: name.to_string(),
+            scopes: scopes.to_vec(),
+            last_used_at: None,
+            expires_at: Some(expires_at),
+            revoked_at: None,
+            created_at: Utc::now(),
+        };
+        state
+            .tokens_by_hash
+            .insert(token_hash.to_string(), record.clone());
+        Ok(record)
+    }
+
+    async fn create_oauth_client(&self, client: &OAuthClient) -> AppResult<OAuthClient> {
+        let mut state = self.state.write().unwrap();
+        state
+            .oauth_clients
+            .insert(client.client_id.clone(), client.clone());
+        Ok(client.clone())
+    }
+
+    async fn get_oauth_client(&self, client_id: &str) -> AppResult<Option<OAuthClient>> {
+        let state = self.state.read().unwrap();
+        Ok(state.oauth_clients.get(client_id).cloned())
+    }
+
+    async fn create_oauth_auth_code(&self, code: &OAuthAuthorizationCode) -> AppResult<()> {
+        let mut state = self.state.write().unwrap();
+        state
+            .oauth_auth_codes
+            .insert(code.code_hash.clone(), code.clone());
+        Ok(())
+    }
+
+    async fn consume_oauth_auth_code(
+        &self,
+        code_hash: &str,
+    ) -> AppResult<Option<OAuthAuthorizationCode>> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let Some(entry) = state.oauth_auth_codes.get_mut(code_hash) else {
+            return Ok(None);
+        };
+        if entry.used_at.is_some() || entry.expires_at <= now {
+            return Ok(None);
+        }
+        entry.used_at = Some(now);
+        Ok(Some(entry.clone()))
+    }
+
+    async fn create_oauth_refresh_token(&self, token: &OAuthRefreshToken) -> AppResult<()> {
+        let mut state = self.state.write().unwrap();
+        state
+            .oauth_refresh_tokens
+            .insert(token.token_hash.clone(), token.clone());
+        Ok(())
+    }
+
+    async fn consume_oauth_refresh_token(
+        &self,
+        token_hash: &str,
+    ) -> AppResult<Option<OAuthRefreshToken>> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let Some(entry) = state.oauth_refresh_tokens.get_mut(token_hash) else {
+            return Ok(None);
+        };
+        if entry.revoked_at.is_some() || entry.expires_at <= now {
+            return Ok(None);
+        }
+        entry.revoked_at = Some(now);
+        Ok(Some(entry.clone()))
     }
 
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {
