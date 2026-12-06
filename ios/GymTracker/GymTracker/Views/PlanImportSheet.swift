@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PlanImportSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -6,6 +7,7 @@ struct PlanImportSheet: View {
 
     @State private var isImporting = false
     @State private var showingImportConfirm = false
+    @State private var copiedField: String?
     @State private var planText = """
     Upper / Lower Split
 
@@ -21,6 +23,12 @@ struct PlanImportSheet: View {
     DB Shoulder Press (3x8-12)
     """
 
+    private static let exampleAIPrompt = "Design a 3-day hypertrophy workout split tailored to my goals and import it directly into PlainSets."
+
+    private var mcpEndpoint: String {
+        BackendConfigStore.mcpEndpointURLString
+    }
+
     private var parsedPreview: PlanTextParser.ParsedPlan? {
         PlanTextParser.parse(planText)
     }
@@ -29,11 +37,62 @@ struct PlanImportSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Import directly from Gemini, Claude, or ChatGPT", systemImage: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        Text("Add the PlainSets MCP endpoint to your AI assistant, sign in, and ask it to design or import a split — it syncs here automatically.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("MCP Endpoint")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(mcpEndpoint)
+                                .font(.system(.caption2, design: .monospaced))
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        Button {
+                            copyValue(mcpEndpoint, field: "mcp-url")
+                        } label: {
+                            Label(
+                                copiedField == "mcp-url" ? "Copied" : "Copy URL",
+                                systemImage: copiedField == "mcp-url" ? "checkmark" : "doc.on.doc"
+                            )
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(AppTheme.accent)
+                    }
+
+                    Button {
+                        copyValue(Self.exampleAIPrompt, field: "ai-prompt")
+                    } label: {
+                        HStack {
+                            Label(
+                                copiedField == "ai-prompt" ? "Prompt Copied" : "Copy Example AI Prompt",
+                                systemImage: copiedField == "ai-prompt" ? "checkmark.circle.fill" : "text.bubble"
+                            )
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AppTheme.accent)
+                            Spacer()
+                        }
+                    }
+                } header: {
+                    Text("Import with AI (MCP)")
+                }
+
+                Section {
                     TextEditor(text: $planText)
                         .font(.system(.footnote, design: .monospaced))
                         .frame(minHeight: 190)
                 } header: {
-                    Text("Plan Text")
+                    Text("Or Paste Plan Text")
                 } footer: {
                     Text("Format: Plan title, then Day name, then Exercise (SetsxMin-Max).")
                 }
@@ -93,6 +152,18 @@ struct PlanImportSheet: View {
         isImporting = false
         if ok {
             dismiss()
+        }
+    }
+
+    private func copyValue(_ value: String, field: String) {
+        UIPasteboard.general.string = value
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        copiedField = field
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copiedField == field {
+                copiedField = nil
+            }
         }
     }
 }
