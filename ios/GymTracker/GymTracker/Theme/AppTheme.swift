@@ -34,3 +34,79 @@ enum AppTheme {
     static let accent = Color(red: 1.0, green: 0.42, blue: 0.12)
     static let accentSoft = Color(red: 1.0, green: 0.42, blue: 0.12).opacity(0.15)
 }
+
+@MainActor
+enum KeyboardDismissal {
+    static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+}
+
+private final class WindowKeyboardDismissInstallerView: UIView, UIGestureRecognizerDelegate {
+    private weak var installedWindow: UIWindow?
+    private var tapRecognizer: UITapGestureRecognizer?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        removeRecognizer()
+        guard let window else { return }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        window.addGestureRecognizer(tap)
+        installedWindow = window
+        tapRecognizer = tap
+    }
+
+    private func removeRecognizer() {
+        if let tap = tapRecognizer, let window = installedWindow {
+            window.removeGestureRecognizer(tap)
+        }
+        tapRecognizer = nil
+        installedWindow = nil
+    }
+
+    @objc private func handleTap() {
+        KeyboardDismissal.dismiss()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current is UITextField || current is UITextView || current is UIControl {
+                return false
+            }
+            view = current.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+}
+
+private struct TapOutsideToDismissKeyboard: UIViewRepresentable {
+    func makeUIView(context: Context) -> WindowKeyboardDismissInstallerView {
+        let view = WindowKeyboardDismissInstallerView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+
+    func updateUIView(_ uiView: WindowKeyboardDismissInstallerView, context: Context) {}
+}
+
+extension View {
+    func dismissKeyboardOnTapOutside() -> some View {
+        background(TapOutsideToDismissKeyboard().allowsHitTesting(false))
+    }
+}

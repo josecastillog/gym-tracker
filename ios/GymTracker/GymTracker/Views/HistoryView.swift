@@ -310,12 +310,14 @@ private struct SessionDetailView: View {
                     .padding(16)
                 }
                 .scrollDismissesKeyboard(.immediately)
+                .dismissKeyboardOnTapOutside()
                 .background(AppTheme.canvas)
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(isEditing ? "Done" : "Edit") {
+                            KeyboardDismissal.dismiss()
                             withAnimation(.snappy(duration: 0.2)) {
                                 isEditing.toggle()
                             }
@@ -331,20 +333,6 @@ private struct SessionDetailView: View {
                         } label: {
                             Image(systemName: "ellipsis")
                         }
-                    }
-
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("Done") {
-                            UIApplication.shared.sendAction(
-                                #selector(UIResponder.resignFirstResponder),
-                                to: nil,
-                                from: nil,
-                                for: nil
-                            )
-                        }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(AppTheme.accent)
                     }
                 }
                 .confirmationDialog("Delete \(session.title)?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {

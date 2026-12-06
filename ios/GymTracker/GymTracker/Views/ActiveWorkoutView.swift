@@ -16,6 +16,7 @@ struct ActiveWorkoutView: View {
     @State private var blockToSwap: SessionExerciseBlock?
     @State private var restEndDate: Date?
     @State private var didAlertRestComplete = false
+    @State private var isKeyboardVisible = false
 
     private static let restNotificationId = "plainsets.rest.timer"
 
@@ -68,7 +69,14 @@ struct ActiveWorkoutView: View {
             .padding(.vertical, 12)
         }
         .scrollDismissesKeyboard(.immediately)
+        .dismissKeyboardOnTapOutside()
         .background(AppTheme.canvas)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
         .safeAreaInset(edge: .bottom) {
             if let endDate = restEndDate {
                 FloatingRestTimerBar(
@@ -95,24 +103,19 @@ struct ActiveWorkoutView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Finish") {
-                    showingFinishSheet = true
+                if isKeyboardVisible {
+                    Button("Done") {
+                        KeyboardDismissal.dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(AppTheme.accent)
+                } else {
+                    Button("Finish") {
+                        showingFinishSheet = true
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(AppTheme.accent)
                 }
-                .fontWeight(.semibold)
-                .foregroundStyle(AppTheme.accent)
-            }
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") {
-                    UIApplication.shared.sendAction(
-                        #selector(UIResponder.resignFirstResponder),
-                        to: nil,
-                        from: nil,
-                        for: nil
-                    )
-                }
-                .fontWeight(.semibold)
-                .foregroundStyle(AppTheme.accent)
             }
         }
         .sheet(isPresented: $showingFinishSheet) {
