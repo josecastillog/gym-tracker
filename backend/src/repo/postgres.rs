@@ -18,8 +18,9 @@ use crate::{
     domain::{
         models::{
             ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
-            PlanDay, PrescribedExercise, SetEntry, SyncSessionInput, SyncSessionsResult,
-            UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan, WorkoutSession,
+            OidcIdentityInput, OidcLoginState, PlanDay, PrescribedExercise, SetEntry,
+            SyncSessionInput, SyncSessionsResult, UpsertPlanDayExerciseInput, User, WeightUnit,
+            WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -729,7 +730,216 @@ impl GymRepository for PostgresRepo {
         .await?
         .rows_affected();
 
-        Ok(deleted_codes + deleted_refresh + deleted_tokens)
+        let deleted_states = sqlx::query(
+            r#"
+            delete from public.oidc_login_states
+            where expires_at < now() - interval '1 hour'
+               or (used_at is not null and used_at < now() - interval '1 hour')
+            "#,
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+
+        Ok(deleted_codes + deleted_refresh + deleted_tokens + deleted_states)
+    }
+
+    async fn resolve_or_create_oidc_user(&self, input: &OidcIdentityInput) -> AppResult<User> {
+        let mut tx = self.pool.begin().await?;
+
+        let clean_email = input
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_name = input
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        // 1. Existing external identity link
+        if let Some(row) = sqlx::query(
+            r#"
+            select u.id, u.display_name, u.email, u.created_at, u.updated_at
+            from public.user_identities ui
+            join public.users u on u.id = ui.user_id
+            where ui.provider = $1 and ui.subject = $2
+            "#,
+        )
+        .bind(&input.provider)
+        .bind(&input.subject)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            tx.commit().await?;
+            return Ok(User {
+                id: row.get("id"),
+                display_name: row.get("display_name"),
+                email: row.get("email"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            });
+        }
+
+        // 2. Optional owner-email auto-link to existing personal user, or match by verified email
+        let mut target_user_id: Option<Uuid> = None;
+        if input.email_verified
+            && let Some(ref email) = clean_email
+        {
+            if let Some(ref owner_email) = input.owner_email
+                && owner_email.eq_ignore_ascii_case(email)
+            {
+                let exists: Option<Uuid> =
+                    sqlx::query_scalar("select id from public.users where id = $1")
+                        .bind(input.owner_user_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                target_user_id = exists;
+            }
+
+            if target_user_id.is_none() {
+                target_user_id = sqlx::query_scalar(
+                    "select id from public.users where lower(email) = lower($1) limit 1",
+                )
+                .bind(email)
+                .fetch_optional(&mut *tx)
+                .await?;
+            }
+        }
+
+        let user_row = if let Some(user_id) = target_user_id {
+            sqlx::query(
+                r#"
+                update public.users
+                set
+                  email = coalesce(email, $2),
+                  display_name = case
+                    when display_name = 'Personal' and $3 is not null then $3
+                    else display_name
+                  end,
+                  updated_at = now()
+                where id = $1
+                returning id, display_name, email, created_at, updated_at
+                "#,
+            )
+            .bind(user_id)
+            .bind(if input.email_verified {
+                clean_email.as_deref()
+            } else {
+                None
+            })
+            .bind(clean_name.as_deref())
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            let display_name = clean_name
+                .or_else(|| {
+                    clean_email
+                        .as_deref()
+                        .and_then(|e| e.split('@').next())
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_else(|| "PlainSets User".to_string());
+
+            sqlx::query(
+                r#"
+                insert into public.users (display_name, email)
+                values ($1, $2)
+                returning id, display_name, email, created_at, updated_at
+                "#,
+            )
+            .bind(&display_name)
+            .bind(if input.email_verified {
+                clean_email.as_deref()
+            } else {
+                None
+            })
+            .fetch_one(&mut *tx)
+            .await?
+        };
+
+        let user_id: Uuid = user_row.get("id");
+        sqlx::query(
+            r#"
+            insert into public.user_identities (provider, subject, user_id, email)
+            values ($1, $2, $3, $4)
+            on conflict (provider, subject) do nothing
+            "#,
+        )
+        .bind(&input.provider)
+        .bind(&input.subject)
+        .bind(user_id)
+        .bind(clean_email.as_deref())
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(User {
+            id: user_id,
+            display_name: user_row.get("display_name"),
+            email: user_row.get("email"),
+            created_at: user_row.get("created_at"),
+            updated_at: user_row.get("updated_at"),
+        })
+    }
+
+    async fn create_oidc_login_state(&self, state: &OidcLoginState) -> AppResult<()> {
+        sqlx::query(
+            r#"
+            insert into public.oidc_login_states (
+              state_hash,
+              provider,
+              nonce,
+              flow,
+              payload_json,
+              expires_at
+            )
+            values ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(&state.state_hash)
+        .bind(&state.provider)
+        .bind(&state.nonce)
+        .bind(&state.flow)
+        .bind(&state.payload_json)
+        .bind(state.expires_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn consume_oidc_login_state(
+        &self,
+        state_hash: &str,
+    ) -> AppResult<Option<OidcLoginState>> {
+        let row = sqlx::query(
+            r#"
+            update public.oidc_login_states
+            set used_at = now()
+            where state_hash = $1
+              and used_at is null
+              and expires_at > now()
+            returning state_hash, provider, nonce, flow, payload_json, expires_at, used_at, created_at
+            "#,
+        )
+        .bind(state_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|r| OidcLoginState {
+            state_hash: r.get("state_hash"),
+            provider: r.get("provider"),
+            nonce: r.get("nonce"),
+            flow: r.get("flow"),
+            payload_json: r.get("payload_json"),
+            expires_at: r.get("expires_at"),
+            used_at: r.get("used_at"),
+            created_at: r.get("created_at"),
+        }))
     }
 
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {

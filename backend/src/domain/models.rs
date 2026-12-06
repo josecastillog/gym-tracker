@@ -226,3 +226,26 @@ pub struct OAuthRefreshToken {
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OidcLoginState {
+    pub state_hash: String,
+    pub provider: String,
+    pub nonce: String,
+    pub flow: String,
+    pub payload_json: serde_json::Value,
+    pub expires_at: DateTime<Utc>,
+    pub used_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OidcIdentityInput {
+    pub provider: String,
+    pub subject: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub display_name: Option<String>,
+    pub owner_email: Option<String>,
+    pub owner_user_id: Uuid,
+}

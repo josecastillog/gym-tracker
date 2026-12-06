@@ -886,3 +886,259 @@ async fn oauth_register_is_rate_limited_per_ip() {
     assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(blocked.headers().get(header::RETRY_AFTER).is_some());
 }
+
+#[tokio::test]
+async fn oidc_multi_user_identity_mobile_exchange_logout_and_authorize_buttons() {
+    use chrono::{Duration, Utc};
+    use gym_tracker_api::{
+        api::build_router_with_oidc,
+        config::OidcConfig,
+        domain::models::{OidcIdentityInput, OidcLoginState},
+        oauth::pkce_s256,
+    };
+
+    let repo = Arc::new(InMemoryRepo::seeded());
+    let oidc_cfg = OidcConfig {
+        default_user_id: DEFAULT_PERSONAL_USER_ID,
+        owner_email: Some("owner@example.com".to_string()),
+        google_client_id: Some("google-client-123.apps.googleusercontent.com".to_string()),
+        google_client_secret: Some("google-secret-xyz".to_string()),
+        apple_client_ids: vec!["com.personal.BonsaiGymTracker".to_string()],
+        apple_web_client_id: Some("app.plainsets.web".to_string()),
+        apple_native_enabled: true,
+    };
+
+    let app = build_router_with_oidc(
+        repo.clone(),
+        AllowedHostsConfig::Any,
+        oidc_cfg,
+        CancellationToken::new(),
+    );
+
+    // 1. GET /auth/providers advertises configured providers
+    let providers_res = app
+        .clone()
+        .oneshot(Request::get("/auth/providers").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(providers_res.status(), StatusCode::OK);
+    let providers = read_json(providers_res).await;
+    assert_eq!(providers["googleEnabled"], true);
+    assert_eq!(providers["appleNativeEnabled"], true);
+    assert_eq!(providers["appleWebEnabled"], true);
+
+    // 2. Owner email links to existing DEFAULT_PERSONAL_USER_ID
+    let owner = repo
+        .resolve_or_create_oidc_user(&OidcIdentityInput {
+            provider: "google".to_string(),
+            subject: "g-sub-owner".to_string(),
+            email: Some("Owner@Example.com".to_string()),
+            email_verified: true,
+            display_name: Some("Jose".to_string()),
+            owner_email: Some("owner@example.com".to_string()),
+            owner_user_id: DEFAULT_PERSONAL_USER_ID,
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner.id, DEFAULT_PERSONAL_USER_ID);
+    assert_eq!(owner.display_name, "Jose");
+
+    // 3. Another user gets a distinct user ID, and Apple login with same verified email links to it
+    let user_b_google = repo
+        .resolve_or_create_oidc_user(&OidcIdentityInput {
+            provider: "google".to_string(),
+            subject: "g-sub-alice".to_string(),
+            email: Some("alice@example.com".to_string()),
+            email_verified: true,
+            display_name: Some("Alice".to_string()),
+            owner_email: Some("owner@example.com".to_string()),
+            owner_user_id: DEFAULT_PERSONAL_USER_ID,
+        })
+        .await
+        .unwrap();
+    assert_ne!(user_b_google.id, DEFAULT_PERSONAL_USER_ID);
+
+    let user_b_apple = repo
+        .resolve_or_create_oidc_user(&OidcIdentityInput {
+            provider: "apple".to_string(),
+            subject: "a-sub-alice".to_string(),
+            email: Some("alice@example.com".to_string()),
+            email_verified: true,
+            display_name: None,
+            owner_email: Some("owner@example.com".to_string()),
+            owner_user_id: DEFAULT_PERSONAL_USER_ID,
+        })
+        .await
+        .unwrap();
+    assert_eq!(user_b_apple.id, user_b_google.id);
+
+    // 4. One-time mobile code exchange mints api token for Alice, blocks replay, and logout revokes it
+    let raw_exchange = "gt_exch_test_one_time_code";
+    repo.create_oidc_login_state(&OidcLoginState {
+        state_hash: hash_token(raw_exchange),
+        provider: "google".to_string(),
+        nonce: String::new(),
+        flow: "ios_exchange".to_string(),
+        payload_json: json!({
+            "user_id": user_b_google.id,
+            "provider": "google",
+            "device_name": "Alice iPhone"
+        }),
+        expires_at: Utc::now() + Duration::minutes(2),
+        used_at: None,
+        created_at: Utc::now(),
+    })
+    .await
+    .unwrap();
+
+    let exch_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/exchange")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "code": raw_exchange, "deviceName": "Alice iPhone" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exch_res.status(), StatusCode::OK);
+    let exch_body = read_json(exch_res).await;
+    let alice_token = exch_body["token"].as_str().unwrap().to_string();
+    assert!(alice_token.starts_with("gt_live_"));
+    assert_eq!(exch_body["user"]["displayName"], "Alice");
+
+    // Replaying exchange code fails with 401
+    let replay_exch = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/auth/exchange")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "code": raw_exchange }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay_exch.status(), StatusCode::UNAUTHORIZED);
+
+    // Token authenticates /api/v1/me as Alice
+    let me_res = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/me")
+                .header(header::AUTHORIZATION, format!("Bearer {alice_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(me_res.status(), StatusCode::OK);
+    let me_body = read_json(me_res).await;
+    assert_eq!(me_body["displayName"], "Alice");
+
+    // Logout immediately revokes token
+    let logout_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/auth/logout")
+                .header(header::AUTHORIZATION, format!("Bearer {alice_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_res.status(), StatusCode::NO_CONTENT);
+
+    let after_logout = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/me")
+                .header(header::AUTHORIZATION, format!("Bearer {alice_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after_logout.status(), StatusCode::UNAUTHORIZED);
+
+    // 5. /oauth/authorize renders Google & Apple OIDC buttons and redirects to Google on action=google
+    let reg_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "client_name": "Gemini",
+                        "redirect_uris": ["https://gemini.google.com/oauth/callback"]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let client_id = read_json(reg_res).await["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let challenge = pkce_s256("test_verifier_012345678901234567890123456789012345");
+
+    let page_res = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&code_challenge={challenge}&code_challenge_method=S256&state=s1"
+            ))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page_res.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        page_res
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Continue with Google"));
+    assert!(html.contains("Continue with Apple"));
+
+    let redirect_res = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/authorize")
+                .header(header::HOST, "api.plainsets.app")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "response_type=code&client_id={client_id}&redirect_uri=https%3A%2F%2Fgemini.google.com%2Foauth%2Fcallback&code_challenge={challenge}&code_challenge_method=S256&state=s1&action=google"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(redirect_res.status(), StatusCode::FOUND);
+    let location = redirect_res
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+    assert!(location.contains("client_id=google-client-123.apps.googleusercontent.com"));
+}

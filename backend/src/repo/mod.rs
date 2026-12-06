@@ -9,8 +9,8 @@ use crate::{
     domain::{
         models::{
             ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
-            PlanDay, SyncSessionInput, SyncSessionsResult, UpsertPlanDayExerciseInput, User,
-            WorkoutPlan, WorkoutSession,
+            OidcIdentityInput, OidcLoginState, PlanDay, SyncSessionInput, SyncSessionsResult,
+            UpsertPlanDayExerciseInput, User, WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -57,6 +57,12 @@ pub trait GymRepository: Send + Sync {
         token_hash: &str,
     ) -> AppResult<Option<OAuthRefreshToken>>;
     async fn prune_expired_oauth_records(&self) -> AppResult<u64>;
+
+    // Multi-user OIDC identities & one-time login/exchange states
+    async fn resolve_or_create_oidc_user(&self, input: &OidcIdentityInput) -> AppResult<User>;
+    async fn create_oidc_login_state(&self, state: &OidcLoginState) -> AppResult<()>;
+    async fn consume_oidc_login_state(&self, state_hash: &str)
+    -> AppResult<Option<OidcLoginState>>;
 
     // Plans & exercises
     async fn get_active_plan(&self, user_id: Uuid) -> AppResult<Option<WorkoutPlan>>;

@@ -1,3 +1,5 @@
+pub mod oidc;
+
 use std::sync::Arc;
 
 use axum::{

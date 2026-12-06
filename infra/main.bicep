@@ -35,6 +35,25 @@ param allowedHosts string = '*'
 @description('Canonical public HTTPS base URL for OAuth 2.1 discovery metadata (e.g. https://api.plainsets.app)')
 param publicBaseUrl string = ''
 
+@description('Optional owner email to automatically link first verified OIDC login to the seeded personal account')
+param ownerEmail string = ''
+
+@description('Optional Google OAuth 2.0 Web Client ID for OIDC login on /oauth/authorize and iOS')
+param googleClientId string = ''
+
+@secure()
+@description('Optional Google OAuth 2.0 Web Client Secret')
+param googleClientSecret string = ''
+
+@description('Comma-separated Apple Sign-In audience IDs (iOS bundle ID + optional Web Services ID)')
+param appleClientIds string = 'com.personal.BonsaiGymTracker'
+
+@description('Optional Apple Web Services ID for Sign in with Apple on /oauth/authorize')
+param appleWebClientId string = ''
+
+@description('Whether native iOS Sign in with Apple button is enabled (requires paid Apple Developer Program entitlement)')
+param appleNativeSignInEnabled bool = false
+
 var logAnalyticsName = '${appName}-logs'
 var envName = '${appName}-env'
 var usePrivateRegistry = !empty(ghcrUsername) && !empty(ghcrToken)
@@ -79,14 +98,25 @@ var baseSecrets = [
   }
 ]
 
-var allSecrets = usePrivateRegistry
-  ? concat(baseSecrets, [
-      {
-        name: 'ghcr-token'
-        value: ghcrToken
-      }
-    ])
-  : baseSecrets
+var allSecrets = concat(
+  baseSecrets,
+  usePrivateRegistry
+    ? [
+        {
+          name: 'ghcr-token'
+          value: ghcrToken
+        }
+      ]
+    : [],
+  !empty(googleClientSecret)
+    ? [
+        {
+          name: 'google-client-secret'
+          value: googleClientSecret
+        }
+      ]
+    : []
+)
 
 resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
   name: appName
@@ -121,44 +151,74 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json('0.25')
             memory: '0.5Gi'
           }
-          env: [
-            {
-              name: 'HOST'
-              value: '0.0.0.0'
-            }
-            {
-              name: 'PORT'
-              value: '8080'
-            }
-            {
-              name: 'LOG_FORMAT'
-              value: 'json'
-            }
-            {
-              name: 'ALLOWED_HOSTS'
-              value: allowedHosts
-            }
-            {
-              name: 'PUBLIC_BASE_URL'
-              value: publicBaseUrl
-            }
-            {
-              name: 'RUN_MIGRATIONS_ON_STARTUP'
-              value: string(runMigrationsOnStartup)
-            }
-            {
-              name: 'DATABASE_URL'
-              secretRef: 'database-url'
-            }
-            {
-              name: 'BOOTSTRAP_IOS_TOKEN'
-              secretRef: 'bootstrap-ios-token'
-            }
-            {
-              name: 'BOOTSTRAP_MCP_TOKEN'
-              secretRef: 'bootstrap-mcp-token'
-            }
-          ]
+          env: concat(
+            [
+              {
+                name: 'HOST'
+                value: '0.0.0.0'
+              }
+              {
+                name: 'PORT'
+                value: '8080'
+              }
+              {
+                name: 'LOG_FORMAT'
+                value: 'json'
+              }
+              {
+                name: 'ALLOWED_HOSTS'
+                value: allowedHosts
+              }
+              {
+                name: 'PUBLIC_BASE_URL'
+                value: publicBaseUrl
+              }
+              {
+                name: 'OWNER_EMAIL'
+                value: ownerEmail
+              }
+              {
+                name: 'GOOGLE_CLIENT_ID'
+                value: googleClientId
+              }
+              {
+                name: 'APPLE_CLIENT_IDS'
+                value: appleClientIds
+              }
+              {
+                name: 'APPLE_WEB_CLIENT_ID'
+                value: appleWebClientId
+              }
+              {
+                name: 'APPLE_NATIVE_SIGN_IN_ENABLED'
+                value: string(appleNativeSignInEnabled)
+              }
+              {
+                name: 'RUN_MIGRATIONS_ON_STARTUP'
+                value: string(runMigrationsOnStartup)
+              }
+              {
+                name: 'DATABASE_URL'
+                secretRef: 'database-url'
+              }
+              {
+                name: 'BOOTSTRAP_IOS_TOKEN'
+                secretRef: 'bootstrap-ios-token'
+              }
+              {
+                name: 'BOOTSTRAP_MCP_TOKEN'
+                secretRef: 'bootstrap-mcp-token'
+              }
+            ],
+            !empty(googleClientSecret)
+              ? [
+                  {
+                    name: 'GOOGLE_CLIENT_SECRET'
+                    secretRef: 'google-client-secret'
+                  }
+                ]
+              : []
+          )
           probes: [
             {
               type: 'Liveness'

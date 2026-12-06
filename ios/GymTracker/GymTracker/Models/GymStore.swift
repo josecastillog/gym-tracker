@@ -124,6 +124,27 @@ final class GymStore {
         }
     }
 
+    func completeOAuthSignIn(baseURL: String, token: String, displayName: String) async -> Bool {
+        BackendConfigStore.baseURLString = baseURL
+        KeychainStore.save(token, for: .apiToken)
+        connectedDisplayName = displayName
+        lastSyncError = nil
+        await refreshFromServer()
+        return lastSyncError == nil
+    }
+
+    func signOut() async {
+        if let client = makeClient() {
+            try? await client.logout()
+        }
+        KeychainStore.delete(.apiToken)
+        connectedDisplayName = nil
+        lastSyncError = nil
+        lastSyncedAt = nil
+        hasSyncedWithServer = false
+        persistCache()
+    }
+
     func refreshFromServer() async {
         guard let client = makeClient(), !isSyncing else { return }
         isSyncing = true

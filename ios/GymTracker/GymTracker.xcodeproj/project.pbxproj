@@ -22,6 +22,7 @@
 		A10000130000000000000001 /* GymAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000140000000000000001 /* GymAPIClient.swift */; };
 		A10000140000000000000001 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000150000000000000001 /* SettingsSheet.swift */; };
 		A10000150000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000160000000000000001 /* Assets.xcassets */; };
+		A10000160000000000000001 /* AuthSessionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000170000000000000001 /* AuthSessionService.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +43,7 @@
 		A20000140000000000000001 /* GymAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymAPIClient.swift; sourceTree = "<group>"; };
 		A20000150000000000000001 /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
 		A20000160000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A20000170000000000000001 /* AuthSessionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +124,7 @@
 				A20000120000000000000001 /* KeychainStore.swift */,
 				A20000130000000000000001 /* LocalCacheStore.swift */,
 				A20000140000000000000001 /* GymAPIClient.swift */,
+				A20000170000000000000001 /* AuthSessionService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -204,6 +207,7 @@
 				A10000120000000000000001 /* LocalCacheStore.swift in Sources */,
 				A10000130000000000000001 /* GymAPIClient.swift in Sources */,
 				A10000140000000000000001 /* SettingsSheet.swift in Sources */,
+				A10000160000000000000001 /* AuthSessionService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -229,3 +229,11 @@ pub async fn revoke_token(
     }
     Ok(StatusCode::NO_CONTENT)
 }
+
+pub async fn logout(State(state): State<AppState>, auth: AuthContext) -> AppResult<StatusCode> {
+    let _ = state
+        .repo
+        .revoke_api_token(auth.user_id, auth.token_id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

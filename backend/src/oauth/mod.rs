@@ -32,8 +32,18 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    auth::{SCOPE_MCP, generate_token, hash_token},
-    domain::models::{OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken},
+    auth::{
+        SCOPE_API, SCOPE_MCP, generate_token, hash_token,
+        oidc::{
+            APPLE_AUTH_URL, GOOGLE_AUTH_URL, OidcVerifier, VerifiedOidcClaims, oidc_state_expiry,
+        },
+    },
+    config::OidcConfig,
+    domain::models::{
+        OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken, OidcIdentityInput, OidcLoginState,
+        User,
+    },
+    error::AppError,
     repo::GymRepository,
 };
 
@@ -45,6 +55,10 @@ const PRUNE_INTERVAL_SECONDS: i64 = 600; // Opportunistically prune at most once
 const REGISTER_RATE_LIMIT: (u32, StdDuration) = (10, StdDuration::from_secs(900));
 const AUTHORIZE_RATE_LIMIT: (u32, StdDuration) = (15, StdDuration::from_secs(300));
 const TOKEN_RATE_LIMIT: (u32, StdDuration) = (30, StdDuration::from_secs(300));
+const AUTH_RATE_LIMIT: (u32, StdDuration) = (20, StdDuration::from_secs(300));
+
+const OIDC_STATE_TTL_MINUTES: i64 = 10;
+const MOBILE_EXCHANGE_TTL_MINUTES: i64 = 2;
 
 #[derive(Default)]
 struct RateLimiter {
@@ -81,13 +95,15 @@ impl RateLimiter {
 #[derive(Clone)]
 pub struct OAuthState {
     pub repo: Arc<dyn GymRepository>,
+    pub oidc: OidcVerifier,
     rate_limiter: Arc<RateLimiter>,
     last_prune_unix: Arc<AtomicI64>,
 }
 
-pub fn build_oauth_router(repo: Arc<dyn GymRepository>) -> Router {
+pub fn build_oauth_router(repo: Arc<dyn GymRepository>, oidc_config: OidcConfig) -> Router {
     let state = OAuthState {
         repo,
+        oidc: OidcVerifier::new(oidc_config),
         rate_limiter: Arc::new(RateLimiter::default()),
         last_prune_unix: Arc::new(AtomicI64::new(0)),
     };
@@ -115,6 +131,13 @@ pub fn build_oauth_router(repo: Arc<dyn GymRepository>) -> Router {
         )
         .route("/oauth/authorize", get(authorize_get).post(authorize_post))
         .route("/oauth/token", post(token_exchange).options(cors_preflight))
+        // Multi-user OIDC & native iOS sign-in endpoints
+        .route("/auth/providers", get(auth_providers))
+        .route("/auth/apple", post(auth_apple_native))
+        .route("/auth/exchange", post(auth_mobile_exchange))
+        .route("/auth/mobile/google/start", get(mobile_google_start))
+        .route("/auth/oidc/google/callback", get(oidc_google_callback))
+        .route("/auth/oidc/apple/callback", post(oidc_apple_callback))
         .with_state(state)
 }
 
@@ -439,7 +462,7 @@ async fn authorize_get(
         Err(resp) => return resp,
     };
 
-    render_authorize_page(StatusCode::OK, &validated, None)
+    render_authorize_page(StatusCode::OK, &validated, state.oidc.config(), None)
 }
 
 #[derive(Debug, Deserialize)]
@@ -496,12 +519,18 @@ async fn authorize_post(
         return redirect_with_query(&validated.redirect_uri, &pairs);
     }
 
+    if matches!(form.action.as_deref(), Some("google") | Some("apple")) {
+        let provider = form.action.as_deref().unwrap_or("google");
+        return start_mcp_oidc_redirect(&state, &headers, &validated, provider).await;
+    }
+
     let raw_key = form.access_key.as_deref().map(str::trim).unwrap_or("");
     if raw_key.is_empty() {
         return render_authorize_page(
             StatusCode::UNAUTHORIZED,
             &validated,
-            Some("Please paste your MCP Bearer Token to approve this connection."),
+            state.oidc.config(),
+            Some("Please sign in or paste your MCP Bearer Token to approve this connection."),
         );
     }
 
@@ -512,6 +541,7 @@ async fn authorize_post(
             return render_authorize_page(
                 StatusCode::UNAUTHORIZED,
                 &validated,
+                state.oidc.config(),
                 Some("Invalid MCP Bearer Token. Use your bootstrap-mcp-token (mcp scope)."),
             );
         }
@@ -520,17 +550,26 @@ async fn authorize_post(
             return render_authorize_page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &validated,
+                state.oidc.config(),
                 Some("Temporary server error while verifying token. Please try again."),
             );
         }
     };
 
+    issue_mcp_auth_code_redirect(&state, &validated, token_record.user_id).await
+}
+
+async fn issue_mcp_auth_code_redirect(
+    state: &OAuthState,
+    validated: &ValidatedAuthorizeRequest,
+    user_id: Uuid,
+) -> Response {
     let raw_code = generate_prefixed_secret("gt_code_");
     let now = Utc::now();
     let auth_code = OAuthAuthorizationCode {
         code_hash: hash_token(&raw_code),
         client_id: validated.client.client_id.clone(),
-        user_id: token_record.user_id,
+        user_id,
         redirect_uri: validated.redirect_uri.clone(),
         code_challenge: validated.code_challenge.clone(),
         code_challenge_method: "S256".to_string(),
@@ -545,7 +584,8 @@ async fn authorize_post(
         tracing::error!(error = %err, "Failed to persist OAuth authorization code");
         return render_authorize_page(
             StatusCode::INTERNAL_SERVER_ERROR,
-            &validated,
+            validated,
+            state.oidc.config(),
             Some("Failed to issue authorization code. Please try again."),
         );
     }
@@ -553,6 +593,7 @@ async fn authorize_post(
     tracing::info!(
         client_id = %validated.client.client_id,
         client_name = %validated.client.client_name,
+        %user_id,
         "Issued OAuth authorization code"
     );
 
@@ -698,6 +739,7 @@ async fn validate_authorize_params(
 fn render_authorize_page(
     status: StatusCode,
     req: &ValidatedAuthorizeRequest,
+    oidc: &OidcConfig,
     error_message: Option<&str>,
 ) -> Response {
     let client_name = html_escape(&req.client.client_name);
@@ -711,6 +753,44 @@ fn render_authorize_page(
     let error_html = match error_message {
         Some(msg) => format!(r#"<div class="error">{}</div>"#, html_escape(msg)),
         None => String::new(),
+    };
+
+    let has_oidc = oidc.google_enabled() || oidc.apple_web_enabled();
+    let mut oidc_buttons = String::new();
+    if oidc.google_enabled() {
+        oidc_buttons.push_str(
+            r#"<button class="oidc-btn google" type="submit" name="action" value="google">Continue with Google</button>"#,
+        );
+    }
+    if oidc.apple_web_enabled() {
+        oidc_buttons.push_str(
+            r#"<button class="oidc-btn apple" type="submit" name="action" value="apple">Continue with Apple</button>"#,
+        );
+    }
+
+    let auth_controls_html = if has_oidc {
+        format!(
+            r#"<div class="oidc-stack">{oidc_buttons}</div>
+      <details class="fallback">
+        <summary>Or approve with personal MCP token</summary>
+        <div class="fallback-body">
+          <label for="access_key">Personal MCP Bearer Token</label>
+          <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" />
+          <button class="approve full" type="submit" name="action" value="approve">Approve with Token</button>
+        </div>
+      </details>
+      <div class="actions">
+        <button class="deny" type="submit" name="action" value="deny">Deny</button>
+      </div>"#
+        )
+    } else {
+        r#"<label for="access_key">Your MCP Bearer Token (bootstrap-mcp-token)</label>
+      <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" autofocus />
+      <div class="actions">
+        <button class="approve" type="submit" name="action" value="approve">Approve &amp; Connect</button>
+        <button class="deny" type="submit" name="action" value="deny">Deny</button>
+      </div>"#
+            .to_string()
     };
 
     let html = format!(
@@ -766,6 +846,32 @@ fn render_authorize_page(
       font-size: 13px;
       color: #d4d4d8;
     }}
+    .oidc-stack {{ display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }}
+    .oidc-btn {{
+      width: 100%;
+      padding: 13px 16px;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+    }}
+    .oidc-btn.google {{ background: #ffffff; color: #121212; }}
+    .oidc-btn.apple {{ background: #000000; color: #ffffff; border: 1px solid #3a3a3c; }}
+    details.fallback {{
+      margin-bottom: 16px;
+      background: #141416;
+      border: 1px solid #2c2c2e;
+      border-radius: 12px;
+      padding: 10px 12px;
+    }}
+    details.fallback summary {{
+      cursor: pointer;
+      font-size: 13px;
+      color: #a1a1aa;
+      font-weight: 500;
+    }}
+    .fallback-body {{ margin-top: 12px; }}
     label {{
       display: block;
       font-size: 13px;
@@ -782,7 +888,7 @@ fn render_authorize_page(
       color: #fff;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 13px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }}
     input[type="password"]:focus {{
       outline: none;
@@ -807,6 +913,7 @@ fn render_authorize_page(
       cursor: pointer;
       border: none;
     }}
+    .full {{ width: 100%; }}
     .approve {{ background: #e07a3d; color: #121212; }}
     .deny {{ background: #2c2c2e; color: #e4e4e7; }}
   </style>
@@ -829,12 +936,7 @@ fn render_authorize_page(
       <input type="hidden" name="state" value="{state_val}" />
       <input type="hidden" name="scope" value="{scope_val}" />
       <input type="hidden" name="resource" value="{resource_val}" />
-      <label for="access_key">Your MCP Bearer Token (bootstrap-mcp-token)</label>
-      <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" autofocus />
-      <div class="actions">
-        <button class="approve" type="submit" name="action" value="approve">Approve &amp; Connect</button>
-        <button class="deny" type="submit" name="action" value="deny">Deny</button>
-      </div>
+      {auth_controls_html}
     </form>
   </main>
 </body>
@@ -1345,6 +1447,715 @@ fn html_escape(input: &str) -> String {
         }
     }
     out
+}
+
+// MARK: - Multi-user OIDC & Native iOS Sign-In
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthProvidersResponse {
+    google_enabled: bool,
+    apple_native_enabled: bool,
+    apple_web_enabled: bool,
+}
+
+async fn auth_providers(State(state): State<OAuthState>) -> Response {
+    let cfg = state.oidc.config();
+    (
+        StatusCode::OK,
+        Json(AuthProvidersResponse {
+            google_enabled: cfg.google_enabled(),
+            apple_native_enabled: cfg.apple_native_enabled,
+            apple_web_enabled: cfg.apple_web_enabled(),
+        }),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppleNativeAuthRequest {
+    identity_token: String,
+    display_name: Option<String>,
+    device_name: Option<String>,
+    nonce: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthSessionUserDTO {
+    id: Uuid,
+    display_name: String,
+    email: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthSessionResponse {
+    token: String,
+    user: AuthSessionUserDTO,
+}
+
+async fn auth_apple_native(
+    State(state): State<OAuthState>,
+    headers: HeaderMap,
+    Json(req): Json<AppleNativeAuthRequest>,
+) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "auth_apple", AUTH_RATE_LIMIT) {
+        return resp;
+    }
+
+    let claims = match state
+        .oidc
+        .verify_apple_id_token(req.identity_token.trim(), req.nonce.as_deref())
+        .await
+    {
+        Ok(c) => c,
+        Err(err) => return err.into_response(),
+    };
+
+    let display_name = req
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or(claims.name.clone());
+
+    let user = match resolve_oidc_user(&state, "apple", &claims, display_name).await {
+        Ok(u) => u,
+        Err(err) => return err.into_response(),
+    };
+
+    mint_mobile_api_session(&state, &user, "apple", req.device_name.as_deref()).await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MobileAuthExchangeRequest {
+    code: String,
+    device_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct MobileExchangePayload {
+    user_id: Uuid,
+    provider: String,
+    device_name: Option<String>,
+}
+
+async fn auth_mobile_exchange(
+    State(state): State<OAuthState>,
+    headers: HeaderMap,
+    Json(req): Json<MobileAuthExchangeRequest>,
+) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "auth_exchange", AUTH_RATE_LIMIT) {
+        return resp;
+    }
+
+    let trimmed = req.code.trim();
+    if trimmed.is_empty() {
+        return AppError::BadRequest("Missing auth exchange code".to_string()).into_response();
+    }
+
+    let consumed = match state
+        .repo
+        .consume_oidc_login_state(&hash_token(trimmed))
+        .await
+    {
+        Ok(Some(s)) if s.flow == "ios_exchange" => s,
+        Ok(_) => {
+            return AppError::Unauthorized("Invalid or expired sign-in code".to_string())
+                .into_response();
+        }
+        Err(err) => return err.into_response(),
+    };
+
+    let payload: MobileExchangePayload = match serde_json::from_value(consumed.payload_json) {
+        Ok(p) => p,
+        Err(_) => {
+            return AppError::Internal(anyhow::anyhow!("Malformed sign-in exchange state"))
+                .into_response();
+        }
+    };
+
+    let user = match state.repo.get_user(payload.user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return AppError::Unauthorized("User account not found".to_string()).into_response();
+        }
+        Err(err) => return err.into_response(),
+    };
+
+    let device = req
+        .device_name
+        .as_deref()
+        .or(payload.device_name.as_deref());
+    mint_mobile_api_session(&state, &user, &payload.provider, device).await
+}
+
+#[derive(Debug, Deserialize)]
+struct MobileGoogleStartQuery {
+    redirect_uri: Option<String>,
+    device_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct IosOidcPayload {
+    redirect_uri: String,
+    device_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct McpOidcPayload {
+    client_id: String,
+    redirect_uri: String,
+    code_challenge: String,
+    state: Option<String>,
+    scope: String,
+    resource: Option<String>,
+}
+
+async fn mobile_google_start(
+    State(state): State<OAuthState>,
+    headers: HeaderMap,
+    Query(query): Query<MobileGoogleStartQuery>,
+) -> Response {
+    if let Err(resp) = enforce_rate_limit(&state, &headers, "auth_mobile_google", AUTH_RATE_LIMIT) {
+        return resp;
+    }
+
+    let Some(client_id) = state.oidc.config().google_client_id.clone() else {
+        return AppError::BadRequest(
+            "Sign in with Google is not configured on this server".to_string(),
+        )
+        .into_response();
+    };
+    if !state.oidc.config().google_enabled() {
+        return AppError::BadRequest(
+            "Sign in with Google is not configured on this server".to_string(),
+        )
+        .into_response();
+    }
+
+    let app_redirect = query
+        .redirect_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("plainsets://auth/callback");
+
+    if !app_redirect.starts_with("plainsets://") || app_redirect.len() > 256 {
+        return AppError::BadRequest("Invalid mobile redirect_uri".to_string()).into_response();
+    }
+
+    let raw_state = generate_prefixed_secret("gt_oidc_");
+    let nonce = generate_prefixed_secret("gt_nonce_");
+    let login_state = OidcLoginState {
+        state_hash: hash_token(&raw_state),
+        provider: "google".to_string(),
+        nonce: nonce.clone(),
+        flow: "ios_app".to_string(),
+        payload_json: serde_json::to_value(IosOidcPayload {
+            redirect_uri: app_redirect.to_string(),
+            device_name: query.device_name,
+        })
+        .unwrap_or_default(),
+        expires_at: oidc_state_expiry(OIDC_STATE_TTL_MINUTES),
+        used_at: None,
+        created_at: Utc::now(),
+    };
+
+    if let Err(err) = state.repo.create_oidc_login_state(&login_state).await {
+        tracing::error!(error = %err, "Failed to persist mobile Google OIDC state");
+        return AppError::Internal(anyhow::anyhow!("Failed to initiate sign-in")).into_response();
+    }
+
+    let callback_uri = format!(
+        "{}/auth/oidc/google/callback",
+        resolve_public_origin(&headers)
+    );
+    redirect_with_query(
+        GOOGLE_AUTH_URL,
+        &[
+            ("client_id", client_id.as_str()),
+            ("redirect_uri", callback_uri.as_str()),
+            ("response_type", "code"),
+            ("scope", "openid email profile"),
+            ("state", raw_state.as_str()),
+            ("nonce", nonce.as_str()),
+            ("prompt", "select_account"),
+        ],
+    )
+}
+
+async fn start_mcp_oidc_redirect(
+    state: &OAuthState,
+    headers: &HeaderMap,
+    validated: &ValidatedAuthorizeRequest,
+    provider: &str,
+) -> Response {
+    let raw_state = generate_prefixed_secret("gt_oidc_");
+    let nonce = generate_prefixed_secret("gt_nonce_");
+    let payload = McpOidcPayload {
+        client_id: validated.client.client_id.clone(),
+        redirect_uri: validated.redirect_uri.clone(),
+        code_challenge: validated.code_challenge.clone(),
+        state: validated.state.clone(),
+        scope: validated.scope.clone(),
+        resource: validated.resource.clone(),
+    };
+
+    let origin = resolve_public_origin(headers);
+
+    match provider {
+        "google" => {
+            let Some(client_id) = state.oidc.config().google_client_id.clone() else {
+                return render_authorize_page(
+                    StatusCode::BAD_REQUEST,
+                    validated,
+                    state.oidc.config(),
+                    Some("Sign in with Google is not configured on this server."),
+                );
+            };
+            if !state.oidc.config().google_enabled() {
+                return render_authorize_page(
+                    StatusCode::BAD_REQUEST,
+                    validated,
+                    state.oidc.config(),
+                    Some("Sign in with Google is not configured on this server."),
+                );
+            }
+
+            let login_state = OidcLoginState {
+                state_hash: hash_token(&raw_state),
+                provider: "google".to_string(),
+                nonce: nonce.clone(),
+                flow: "mcp_oauth".to_string(),
+                payload_json: serde_json::to_value(payload).unwrap_or_default(),
+                expires_at: oidc_state_expiry(OIDC_STATE_TTL_MINUTES),
+                used_at: None,
+                created_at: Utc::now(),
+            };
+            if let Err(err) = state.repo.create_oidc_login_state(&login_state).await {
+                tracing::error!(error = %err, "Failed to persist Google OIDC state");
+                return render_authorize_page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    validated,
+                    state.oidc.config(),
+                    Some("Failed to start Google sign-in. Please try again."),
+                );
+            }
+
+            let callback_uri = format!("{origin}/auth/oidc/google/callback");
+            redirect_with_query(
+                GOOGLE_AUTH_URL,
+                &[
+                    ("client_id", client_id.as_str()),
+                    ("redirect_uri", callback_uri.as_str()),
+                    ("response_type", "code"),
+                    ("scope", "openid email profile"),
+                    ("state", raw_state.as_str()),
+                    ("nonce", nonce.as_str()),
+                    ("prompt", "select_account"),
+                ],
+            )
+        }
+        "apple" => {
+            let Some(client_id) = state.oidc.config().apple_web_client_id.clone() else {
+                return render_authorize_page(
+                    StatusCode::BAD_REQUEST,
+                    validated,
+                    state.oidc.config(),
+                    Some("Sign in with Apple (Web) is not configured on this server."),
+                );
+            };
+
+            let login_state = OidcLoginState {
+                state_hash: hash_token(&raw_state),
+                provider: "apple".to_string(),
+                nonce: nonce.clone(),
+                flow: "mcp_oauth".to_string(),
+                payload_json: serde_json::to_value(payload).unwrap_or_default(),
+                expires_at: oidc_state_expiry(OIDC_STATE_TTL_MINUTES),
+                used_at: None,
+                created_at: Utc::now(),
+            };
+            if let Err(err) = state.repo.create_oidc_login_state(&login_state).await {
+                tracing::error!(error = %err, "Failed to persist Apple OIDC state");
+                return render_authorize_page(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    validated,
+                    state.oidc.config(),
+                    Some("Failed to start Apple sign-in. Please try again."),
+                );
+            }
+
+            let callback_uri = format!("{origin}/auth/oidc/apple/callback");
+            redirect_with_query(
+                APPLE_AUTH_URL,
+                &[
+                    ("client_id", client_id.as_str()),
+                    ("redirect_uri", callback_uri.as_str()),
+                    ("response_type", "id_token"),
+                    ("response_mode", "form_post"),
+                    ("scope", "name email"),
+                    ("state", raw_state.as_str()),
+                    ("nonce", nonce.as_str()),
+                ],
+            )
+        }
+        _ => render_authorize_page(
+            StatusCode::BAD_REQUEST,
+            validated,
+            state.oidc.config(),
+            Some("Unsupported sign-in provider."),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GoogleCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn oidc_google_callback(
+    State(state): State<OAuthState>,
+    headers: HeaderMap,
+    Query(query): Query<GoogleCallbackQuery>,
+) -> Response {
+    if let Some(err) = query.error.as_deref() {
+        return oauth_error(
+            StatusCode::UNAUTHORIZED,
+            "access_denied",
+            &format!("Google sign-in cancelled or failed: {err}"),
+        );
+    }
+
+    let (Some(code), Some(raw_state)) = (query.code.as_deref(), query.state.as_deref()) else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Missing code or state parameter",
+        );
+    };
+
+    let login_state = match state
+        .repo
+        .consume_oidc_login_state(&hash_token(raw_state))
+        .await
+    {
+        Ok(Some(s)) if s.provider == "google" => s,
+        Ok(_) => {
+            return oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Sign-in session expired or already used. Please try again.",
+            );
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "Failed to consume Google OIDC state");
+            return oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "Database error",
+            );
+        }
+    };
+
+    let callback_uri = format!(
+        "{}/auth/oidc/google/callback",
+        resolve_public_origin(&headers)
+    );
+    let id_token = match state.oidc.exchange_google_code(code, &callback_uri).await {
+        Ok(tok) => tok,
+        Err(err) => return err.into_response(),
+    };
+
+    let claims = match state
+        .oidc
+        .verify_google_id_token(&id_token, Some(&login_state.nonce))
+        .await
+    {
+        Ok(c) => c,
+        Err(err) => return err.into_response(),
+    };
+
+    complete_oidc_login(&state, login_state, "google", &claims, claims.name.clone()).await
+}
+
+#[derive(Debug, Deserialize)]
+struct AppleCallbackForm {
+    id_token: Option<String>,
+    state: Option<String>,
+    user: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppleUserField {
+    name: Option<AppleUserName>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AppleUserName {
+    #[serde(rename = "firstName")]
+    first_name: Option<String>,
+    #[serde(rename = "lastName")]
+    last_name: Option<String>,
+}
+
+async fn oidc_apple_callback(
+    State(state): State<OAuthState>,
+    Form(form): Form<AppleCallbackForm>,
+) -> Response {
+    if let Some(err) = form.error.as_deref() {
+        return oauth_error(
+            StatusCode::UNAUTHORIZED,
+            "access_denied",
+            &format!("Apple sign-in cancelled or failed: {err}"),
+        );
+    }
+
+    let (Some(id_token), Some(raw_state)) = (form.id_token.as_deref(), form.state.as_deref())
+    else {
+        return oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Missing id_token or state parameter",
+        );
+    };
+
+    let login_state = match state
+        .repo
+        .consume_oidc_login_state(&hash_token(raw_state))
+        .await
+    {
+        Ok(Some(s)) if s.provider == "apple" => s,
+        Ok(_) => {
+            return oauth_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Sign-in session expired or already used. Please try again.",
+            );
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "Failed to consume Apple OIDC state");
+            return oauth_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "Database error",
+            );
+        }
+    };
+
+    let claims = match state
+        .oidc
+        .verify_apple_id_token(id_token, Some(&login_state.nonce))
+        .await
+    {
+        Ok(c) => c,
+        Err(err) => return err.into_response(),
+    };
+
+    let apple_name = form
+        .user
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<AppleUserField>(raw).ok())
+        .and_then(|u| u.name)
+        .map(|n| {
+            [n.first_name, n.last_name]
+                .into_iter()
+                .flatten()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|s| !s.is_empty());
+
+    complete_oidc_login(&state, login_state, "apple", &claims, apple_name).await
+}
+
+async fn resolve_oidc_user(
+    state: &OAuthState,
+    provider: &str,
+    claims: &VerifiedOidcClaims,
+    display_name: Option<String>,
+) -> Result<User, AppError> {
+    let cfg = state.oidc.config();
+    state
+        .repo
+        .resolve_or_create_oidc_user(&OidcIdentityInput {
+            provider: provider.to_string(),
+            subject: claims.subject.clone(),
+            email: claims.email.clone(),
+            email_verified: claims.email_verified,
+            display_name,
+            owner_email: cfg.owner_email.clone(),
+            owner_user_id: cfg.default_user_id,
+        })
+        .await
+}
+
+async fn complete_oidc_login(
+    state: &OAuthState,
+    login_state: OidcLoginState,
+    provider: &str,
+    claims: &VerifiedOidcClaims,
+    display_name: Option<String>,
+) -> Response {
+    let user = match resolve_oidc_user(state, provider, claims, display_name).await {
+        Ok(u) => u,
+        Err(err) => return err.into_response(),
+    };
+
+    match login_state.flow.as_str() {
+        "mcp_oauth" => {
+            let payload: McpOidcPayload = match serde_json::from_value(login_state.payload_json) {
+                Ok(p) => p,
+                Err(_) => {
+                    return oauth_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "server_error",
+                        "Invalid OAuth authorize state payload",
+                    );
+                }
+            };
+
+            let client = match state.repo.get_oauth_client(&payload.client_id).await {
+                Ok(Some(c)) => c,
+                Ok(None) => {
+                    return oauth_error(
+                        StatusCode::BAD_REQUEST,
+                        "unauthorized_client",
+                        "OAuth client no longer exists",
+                    );
+                }
+                Err(_) => {
+                    return oauth_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "server_error",
+                        "Database error",
+                    );
+                }
+            };
+
+            let validated = ValidatedAuthorizeRequest {
+                client,
+                redirect_uri: payload.redirect_uri,
+                code_challenge: payload.code_challenge,
+                state: payload.state,
+                scope: payload.scope,
+                resource: payload.resource,
+            };
+
+            issue_mcp_auth_code_redirect(state, &validated, user.id).await
+        }
+        "ios_app" => {
+            let payload: IosOidcPayload = match serde_json::from_value(login_state.payload_json) {
+                Ok(p) => p,
+                Err(_) => {
+                    return oauth_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "server_error",
+                        "Invalid mobile sign-in payload",
+                    );
+                }
+            };
+
+            let exchange_code = generate_prefixed_secret("gt_exch_");
+            let exchange_state = OidcLoginState {
+                state_hash: hash_token(&exchange_code),
+                provider: provider.to_string(),
+                nonce: String::new(),
+                flow: "ios_exchange".to_string(),
+                payload_json: serde_json::to_value(MobileExchangePayload {
+                    user_id: user.id,
+                    provider: provider.to_string(),
+                    device_name: payload.device_name,
+                })
+                .unwrap_or_default(),
+                expires_at: oidc_state_expiry(MOBILE_EXCHANGE_TTL_MINUTES),
+                used_at: None,
+                created_at: Utc::now(),
+            };
+
+            if let Err(err) = state.repo.create_oidc_login_state(&exchange_state).await {
+                tracing::error!(error = %err, "Failed to persist mobile exchange code");
+                return oauth_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "Failed to finish mobile sign-in",
+                );
+            }
+
+            redirect_with_query(&payload.redirect_uri, &[("code", exchange_code.as_str())])
+        }
+        _ => oauth_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "Unknown OIDC flow",
+        ),
+    }
+}
+
+async fn mint_mobile_api_session(
+    state: &OAuthState,
+    user: &User,
+    provider: &str,
+    device_name: Option<&str>,
+) -> Response {
+    let sanitized_device: String = device_name
+        .unwrap_or("ios")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let label = if sanitized_device.is_empty() {
+        "ios".to_string()
+    } else {
+        sanitized_device
+    };
+    let short_id = &Uuid::new_v4().simple().to_string()[..8];
+    let token_name = format!("{provider}-{label}-{short_id}");
+
+    let raw_token = generate_token();
+    if let Err(err) = state
+        .repo
+        .upsert_named_token(
+            user.id,
+            &token_name,
+            &hash_token(&raw_token),
+            &[SCOPE_API.to_string()],
+        )
+        .await
+    {
+        tracing::error!(error = %err, "Failed to mint API token for OIDC user");
+        return AppError::Internal(anyhow::anyhow!("Failed to create session token"))
+            .into_response();
+    }
+
+    tracing::info!(user_id = %user.id, provider, token_name = %token_name, "Minted mobile API token via OIDC");
+
+    let mut resp = (
+        StatusCode::OK,
+        Json(AuthSessionResponse {
+            token: raw_token,
+            user: AuthSessionUserDTO {
+                id: user.id,
+                display_name: user.display_name.clone(),
+                email: user.email.clone(),
+            },
+        }),
+    )
+        .into_response();
+    resp.headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
 }
 
 #[cfg(test)]

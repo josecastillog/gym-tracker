@@ -15,6 +15,52 @@ pub struct Config {
     pub bootstrap_mcp_token: Option<String>,
     pub allowed_hosts: AllowedHostsConfig,
     pub log_format: LogFormat,
+    pub oidc: OidcConfig,
+}
+
+#[derive(Debug, Clone)]
+pub struct OidcConfig {
+    pub default_user_id: Uuid,
+    pub owner_email: Option<String>,
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
+    pub apple_client_ids: Vec<String>,
+    pub apple_web_client_id: Option<String>,
+    pub apple_native_enabled: bool,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        Self {
+            default_user_id: DEFAULT_PERSONAL_USER_ID,
+            owner_email: None,
+            google_client_id: None,
+            google_client_secret: None,
+            apple_client_ids: vec!["com.personal.BonsaiGymTracker".to_string()],
+            apple_web_client_id: None,
+            apple_native_enabled: false,
+        }
+    }
+}
+
+impl OidcConfig {
+    pub fn google_enabled(&self) -> bool {
+        self.google_client_id.is_some() && self.google_client_secret.is_some()
+    }
+
+    pub fn apple_web_enabled(&self) -> bool {
+        self.apple_web_client_id.is_some()
+    }
+
+    pub fn apple_accepted_audiences(&self) -> Vec<String> {
+        let mut auds = self.apple_client_ids.clone();
+        if let Some(web_id) = &self.apple_web_client_id
+            && !auds.iter().any(|a| a == web_id)
+        {
+            auds.push(web_id.clone());
+        }
+        auds
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +141,33 @@ impl Config {
             _ => LogFormat::Json,
         };
 
+        let owner_email = non_empty_env("OWNER_EMAIL");
+        let google_client_id = non_empty_env("GOOGLE_CLIENT_ID");
+        let google_client_secret = non_empty_env("GOOGLE_CLIENT_SECRET");
+        let apple_web_client_id = non_empty_env("APPLE_WEB_CLIENT_ID");
+        let apple_client_ids = match non_empty_env("APPLE_CLIENT_IDS") {
+            Some(raw) => raw
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
+            None => vec!["com.personal.BonsaiGymTracker".to_string()],
+        };
+        let apple_native_enabled = std::env::var("APPLE_NATIVE_SIGN_IN_ENABLED")
+            .ok()
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+
+        let oidc = OidcConfig {
+            default_user_id,
+            owner_email,
+            google_client_id,
+            google_client_secret,
+            apple_client_ids,
+            apple_web_client_id,
+            apple_native_enabled,
+        };
+
         Ok(Self {
             host,
             port,
@@ -106,6 +179,7 @@ impl Config {
             bootstrap_mcp_token,
             allowed_hosts,
             log_format,
+            oidc,
         })
     }
 

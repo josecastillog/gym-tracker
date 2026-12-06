@@ -9,8 +9,9 @@ use crate::{
     domain::{
         models::{
             ApiTokenMetadata, Exercise, OAuthAuthorizationCode, OAuthClient, OAuthRefreshToken,
-            PlanDay, PrescribedExercise, SetEntry, SyncSessionInput, SyncSessionsResult,
-            UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan, WorkoutSession,
+            OidcIdentityInput, OidcLoginState, PlanDay, PrescribedExercise, SetEntry,
+            SyncSessionInput, SyncSessionsResult, UpsertPlanDayExerciseInput, User, WeightUnit,
+            WorkoutPlan, WorkoutSession,
         },
         plan_parser::ParsedPlan,
     },
@@ -21,6 +22,8 @@ use crate::{
 #[derive(Default)]
 struct MemoryState {
     users: HashMap<Uuid, User>,
+    identities: HashMap<(String, String), Uuid>,
+    oidc_login_states: HashMap<String, OidcLoginState>,
     tokens_by_hash: HashMap<String, ApiTokenMetadata>,
     oauth_clients: HashMap<String, OAuthClient>,
     oauth_auth_codes: HashMap<String, OAuthAuthorizationCode>,
@@ -295,7 +298,8 @@ impl GymRepository for InMemoryRepo {
         let now = Utc::now();
         let before = state.oauth_auth_codes.len()
             + state.oauth_refresh_tokens.len()
-            + state.tokens_by_hash.len();
+            + state.tokens_by_hash.len()
+            + state.oidc_login_states.len();
 
         state
             .oauth_auth_codes
@@ -306,11 +310,135 @@ impl GymRepository for InMemoryRepo {
         state
             .tokens_by_hash
             .retain(|_, t| t.expires_at.map(|e| e > now).unwrap_or(true));
+        state
+            .oidc_login_states
+            .retain(|_, s| s.used_at.is_none() && s.expires_at > now);
 
         let after = state.oauth_auth_codes.len()
             + state.oauth_refresh_tokens.len()
-            + state.tokens_by_hash.len();
+            + state.tokens_by_hash.len()
+            + state.oidc_login_states.len();
         Ok(before.saturating_sub(after) as u64)
+    }
+
+    async fn resolve_or_create_oidc_user(&self, input: &OidcIdentityInput) -> AppResult<User> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let key = (input.provider.clone(), input.subject.clone());
+
+        let clean_email = input
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let clean_name = input
+            .display_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        if let Some(&existing_user_id) = state.identities.get(&key)
+            && let Some(user) = state.users.get_mut(&existing_user_id)
+        {
+            if user.email.is_none() && input.email_verified {
+                user.email = clean_email.clone();
+            }
+            return Ok(user.clone());
+        }
+
+        let matched_user_id = if input.email_verified {
+            if let Some(ref email) = clean_email {
+                if let Some(ref owner_email) = input.owner_email
+                    && owner_email.eq_ignore_ascii_case(email)
+                    && state.users.contains_key(&input.owner_user_id)
+                {
+                    Some(input.owner_user_id)
+                } else {
+                    state
+                        .users
+                        .values()
+                        .find(|u| {
+                            u.email
+                                .as_deref()
+                                .is_some_and(|e| e.eq_ignore_ascii_case(email))
+                        })
+                        .map(|u| u.id)
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let user = if let Some(user_id) = matched_user_id {
+            let user = state.users.get_mut(&user_id).expect("matched user exists");
+            if user.email.is_none() && input.email_verified {
+                user.email = clean_email.clone();
+            }
+            if user.display_name == "Personal"
+                && let Some(ref name) = clean_name
+            {
+                user.display_name = name.clone();
+            }
+            user.updated_at = now;
+            let cloned = user.clone();
+            state.identities.insert(key, user_id);
+            cloned
+        } else {
+            let user_id = Uuid::new_v4();
+            let display_name = clean_name
+                .or_else(|| {
+                    clean_email
+                        .as_deref()
+                        .and_then(|e| e.split('@').next())
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_else(|| "PlainSets User".to_string());
+            let user = User {
+                id: user_id,
+                display_name,
+                email: if input.email_verified {
+                    clean_email
+                } else {
+                    None
+                },
+                created_at: now,
+                updated_at: now,
+            };
+            state.users.insert(user_id, user.clone());
+            state.identities.insert(key, user_id);
+            user
+        };
+
+        Ok(user)
+    }
+
+    async fn create_oidc_login_state(&self, login_state: &OidcLoginState) -> AppResult<()> {
+        let mut state = self.state.write().unwrap();
+        state
+            .oidc_login_states
+            .insert(login_state.state_hash.clone(), login_state.clone());
+        Ok(())
+    }
+
+    async fn consume_oidc_login_state(
+        &self,
+        state_hash: &str,
+    ) -> AppResult<Option<OidcLoginState>> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let Some(entry) = state.oidc_login_states.get_mut(state_hash) else {
+            return Ok(None);
+        };
+        if entry.used_at.is_some() || entry.expires_at <= now {
+            return Ok(None);
+        }
+        entry.used_at = Some(now);
+        Ok(Some(entry.clone()))
     }
 
     async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {

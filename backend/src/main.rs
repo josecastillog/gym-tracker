@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
 use gym_tracker_api::{
-    api::build_router,
+    api::build_router_with_oidc,
     auth::{SCOPE_API, SCOPE_MCP, generate_token, hash_token},
     config::{Config, LogFormat},
     repo::{GymRepository, postgres::PostgresRepo},
@@ -58,7 +58,12 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let ct = CancellationToken::new();
-    let router = build_router(repo, config.allowed_hosts.clone(), ct.clone());
+    let router = build_router_with_oidc(
+        repo,
+        config.allowed_hosts.clone(),
+        config.oidc.clone(),
+        ct.clone(),
+    );
     let addr = config.bind_addr()?;
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "PlainSets API + MCP server listening");

@@ -129,6 +129,136 @@ struct GymAPIClient: Sendable {
         )
     }
 
+    func logout() async throws {
+        try await sendNoContent(
+            path: "/api/v1/auth/logout",
+            method: "POST"
+        )
+    }
+
+    // MARK: - Public OIDC / Sign-In Endpoints
+
+    static func fetchAuthProviders(baseURL: URL) async throws -> AuthProvidersDTO {
+        guard let url = URL(string: "/auth/providers", relativeTo: baseURL)?.absoluteURL else {
+            throw GymAPIError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, httpResponse) = try await executeStaticWithRetry(urlRequest: req, allowRetry: true)
+        guard (200 ..< 300).contains(httpResponse.statusCode) else {
+            throw GymAPIError.serverError(statusCode: httpResponse.statusCode, message: "Could not load sign-in providers.")
+        }
+        return try makeDecoder().decode(AuthProvidersDTO.self, from: data)
+    }
+
+    static func exchangeMobileAuthCode(
+        baseURL: URL,
+        code: String,
+        deviceName: String
+    ) async throws -> AuthSessionResponseDTO {
+        struct ExchangeBody: Encodable {
+            let code: String
+            let deviceName: String
+        }
+        return try await postPublicJSON(
+            baseURL: baseURL,
+            path: "/auth/exchange",
+            body: ExchangeBody(code: code, deviceName: deviceName)
+        )
+    }
+
+    static func authenticateWithApple(
+        baseURL: URL,
+        identityToken: String,
+        displayName: String?,
+        deviceName: String
+    ) async throws -> AuthSessionResponseDTO {
+        struct AppleBody: Encodable {
+            let identityToken: String
+            let displayName: String?
+            let deviceName: String
+        }
+        return try await postPublicJSON(
+            baseURL: baseURL,
+            path: "/auth/apple",
+            body: AppleBody(
+                identityToken: identityToken,
+                displayName: displayName,
+                deviceName: deviceName
+            )
+        )
+    }
+
+    private static func postPublicJSON<Body: Encodable, Response: Decodable>(
+        baseURL: URL,
+        path: String,
+        body: Body
+    ) async throws -> Response {
+        guard let url = URL(string: path, relativeTo: baseURL)?.absoluteURL else {
+            throw GymAPIError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 30
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try makeEncoder().encode(body)
+
+        let (data, httpResponse) = try await executeStaticWithRetry(urlRequest: req, allowRetry: false)
+        switch httpResponse.statusCode {
+        case 200 ..< 300:
+            do {
+                return try makeDecoder().decode(Response.self, from: data)
+            } catch {
+                throw GymAPIError.decodingError(error.localizedDescription)
+            }
+        case 401:
+            throw GymAPIError.unauthorized
+        default:
+            let serverMsg = (try? makeDecoder().decode(APIErrorEnvelopeDTO.self, from: data))?.error.message
+                ?? String(data: data, encoding: .utf8)
+                ?? "HTTP \(httpResponse.statusCode)"
+            throw GymAPIError.serverError(statusCode: httpResponse.statusCode, message: serverMsg)
+        }
+    }
+
+    private static func executeStaticWithRetry(
+        urlRequest: URLRequest,
+        allowRetry: Bool
+    ) async throws -> (Data, HTTPURLResponse) {
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                let (rawData, response) = try await URLSession.shared.data(for: urlRequest)
+                guard let cast = response as? HTTPURLResponse else {
+                    throw GymAPIError.network("Unexpected non-HTTP response.")
+                }
+                if allowRetry && attempt == 1 && (cast.statusCode == 502 || cast.statusCode == 503 || cast.statusCode == 504) {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    continue
+                }
+                return (rawData, cast)
+            } catch let error as GymAPIError {
+                throw error
+            } catch let urlError as URLError {
+                let isTransient = urlError.code == .timedOut
+                    || urlError.code == .networkConnectionLost
+                    || urlError.code == .cannotConnectToHost
+                if allowRetry && attempt == 1 && isTransient {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    continue
+                }
+                throw GymAPIError.network(urlError.localizedDescription)
+            } catch {
+                throw GymAPIError.network(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - HTTP Core
 
     private func request<Response: Decodable>(
@@ -585,4 +715,21 @@ struct SyncSessionsResultDTO: Decodable, Sendable {
     let syncedSessionIds: [UUID]
     let exerciseIdMap: [String: UUID]
     let syncedSetCount: Int
+}
+
+struct AuthProvidersDTO: Decodable, Sendable {
+    let googleEnabled: Bool
+    let appleNativeEnabled: Bool
+    let appleWebEnabled: Bool
+}
+
+struct AuthSessionUserDTO: Decodable, Sendable {
+    let id: UUID
+    let displayName: String
+    let email: String?
+}
+
+struct AuthSessionResponseDTO: Decodable, Sendable {
+    let token: String
+    let user: AuthSessionUserDTO
 }

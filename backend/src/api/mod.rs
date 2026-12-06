@@ -23,7 +23,7 @@ use tower_http::{
 use crate::{
     api::routes::AppState,
     auth::{AuthMiddlewareState, SCOPE_API, SCOPE_MCP, require_bearer_auth},
-    config::AllowedHostsConfig,
+    config::{AllowedHostsConfig, OidcConfig},
     mcp::server::GymMcpServer,
     oauth::build_oauth_router,
     repo::GymRepository,
@@ -34,6 +34,20 @@ const MAX_BODY_BYTES: usize = 1024 * 1024; // 1 MiB
 pub fn build_router(
     repo: Arc<dyn GymRepository>,
     allowed_hosts: AllowedHostsConfig,
+    cancellation_token: CancellationToken,
+) -> Router {
+    build_router_with_oidc(
+        repo,
+        allowed_hosts,
+        OidcConfig::default(),
+        cancellation_token,
+    )
+}
+
+pub fn build_router_with_oidc(
+    repo: Arc<dyn GymRepository>,
+    allowed_hosts: AllowedHostsConfig,
+    oidc_config: OidcConfig,
     cancellation_token: CancellationToken,
 ) -> Router {
     let app_state = AppState { repo: repo.clone() };
@@ -69,6 +83,7 @@ pub fn build_router(
             get(routes::list_tokens).post(routes::create_token),
         )
         .route("/tokens/{token_id}", delete(routes::revoke_token))
+        .route("/auth/logout", post(routes::logout))
         .layer(middleware::from_fn_with_state(
             api_auth_state,
             require_bearer_auth,
@@ -101,7 +116,7 @@ pub fn build_router(
                 require_bearer_auth,
             ));
 
-    let oauth_router = build_oauth_router(repo.clone());
+    let oauth_router = build_oauth_router(repo.clone(), oidc_config);
 
     let request_id_header = HeaderName::from_static("x-request-id");
 

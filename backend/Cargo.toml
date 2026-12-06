@@ -12,7 +12,9 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 hex = "0.4"
+jsonwebtoken = "9"
 rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 rmcp = { version = "3.12", features = ["server", "macros", "transport-streamable-http-server"] }
 rust_decimal = { version = "1.43", features = ["serde-float"] }
 schemars = "1.2"
