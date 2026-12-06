@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gym
+      POSTGRES_PASSWORD: gym
+      POSTGRES_DB: gym_tracker
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gym -d gym_tracker"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8080
+      DATABASE_URL: postgres://gym:gym@db:5432/gym_tracker
+      RUN_MIGRATIONS_ON_STARTUP: "true"
+      DEFAULT_USER_ID: "00000000-0000-0000-0000-000000000001"
+      BOOTSTRAP_IOS_TOKEN: ${BOOTSTRAP_IOS_TOKEN:-gt_live_dev_ios_token_replace_me}
+      BOOTSTRAP_MCP_TOKEN: ${BOOTSTRAP_MCP_TOKEN:-gt_live_dev_mcp_token_replace_me}
+      LOG_FORMAT: pretty
+      RUST_LOG: gym_tracker_api=debug,tower_http=info
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:

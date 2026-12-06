@@ -1,0 +1,521 @@
+use std::{collections::HashMap, sync::RwLock};
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use uuid::Uuid;
+
+use crate::{
+    config::DEFAULT_PERSONAL_USER_ID,
+    domain::{
+        models::{
+            ApiTokenMetadata, Exercise, PlanDay, PrescribedExercise, SetEntry, SyncSessionInput,
+            SyncSessionsResult, UpsertPlanDayExerciseInput, User, WeightUnit, WorkoutPlan,
+            WorkoutSession,
+        },
+        plan_parser::ParsedPlan,
+    },
+    error::{AppError, AppResult},
+    repo::GymRepository,
+};
+
+#[derive(Default)]
+struct MemoryState {
+    users: HashMap<Uuid, User>,
+    tokens_by_hash: HashMap<String, ApiTokenMetadata>,
+    exercises: Vec<Exercise>,
+    plans: Vec<WorkoutPlan>,
+    sessions: HashMap<Uuid, WorkoutSession>,
+}
+
+/// Thread-safe in-memory repository for fast unit and HTTP/MCP integration tests.
+pub struct InMemoryRepo {
+    state: RwLock<MemoryState>,
+}
+
+impl InMemoryRepo {
+    pub fn seeded() -> Self {
+        let now = Utc::now();
+        let mut state = MemoryState::default();
+
+        state.users.insert(
+            DEFAULT_PERSONAL_USER_ID,
+            User {
+                id: DEFAULT_PERSONAL_USER_ID,
+                display_name: "Personal".to_string(),
+                email: None,
+                created_at: now,
+                updated_at: now,
+            },
+        );
+
+        let builtin = [
+            ("Barbell Squat", "Legs", "Barbell", 4, 6, 10),
+            ("Incline Chest Press Machine", "Chest", "Machine", 4, 8, 12),
+            ("Lat Pulldown", "Back", "Cable", 4, 8, 12),
+            ("Seated Leg Curl", "Legs", "Machine", 3, 10, 15),
+            ("Machine Lateral Raise", "Shoulders", "Machine", 4, 12, 20),
+            ("Face Pull", "Shoulders", "Cable", 2, 15, 20),
+            ("Rope Pushdown", "Arms", "Cable", 3, 10, 15),
+            ("Standing DB Curl", "Arms", "Dumbbell", 3, 10, 15),
+        ];
+
+        let plan_id = Uuid::new_v4();
+        let day_a_id = Uuid::new_v4();
+        let mut prescribed = Vec::new();
+
+        for (idx, (name, muscle, equip, sets, rmin, rmax)) in builtin.into_iter().enumerate() {
+            let ex = Exercise {
+                id: Uuid::new_v4(),
+                owner_user_id: None,
+                name: name.to_string(),
+                muscle_group: muscle.to_string(),
+                equipment: Some(equip.to_string()),
+                default_unit: WeightUnit::Lb,
+                notes: None,
+            };
+            state.exercises.push(ex.clone());
+            prescribed.push(PrescribedExercise {
+                id: Uuid::new_v4(),
+                exercise: ex,
+                sort_order: (idx + 1) as i32,
+                target_sets: sets,
+                target_rep_min: rmin,
+                target_rep_max: rmax,
+                target_rir: None,
+                notes: None,
+            });
+        }
+
+        state.plans.push(WorkoutPlan {
+            id: plan_id,
+            user_id: DEFAULT_PERSONAL_USER_ID,
+            name: "Full Body Split".to_string(),
+            description: Some("Personal hypertrophy & strength split".to_string()),
+            is_active: true,
+            days: vec![PlanDay {
+                id: day_a_id,
+                plan_id,
+                name: "DAY A".to_string(),
+                day_order: 1,
+                focus_subtitle: Some("Squat · Incline · Pulldown · Shoulders & Arms".to_string()),
+                notes: None,
+                exercises: prescribed,
+            }],
+        });
+
+        Self {
+            state: RwLock::new(state),
+        }
+    }
+
+    fn resolve_or_create_inner(state: &mut MemoryState, user_id: Uuid, raw_name: &str) -> Exercise {
+        let trimmed = raw_name.trim();
+        // Prefer user-owned match, then global built-in match (case-insensitive)
+        if let Some(ex) = state
+            .exercises
+            .iter()
+            .find(|e| e.owner_user_id == Some(user_id) && e.name.eq_ignore_ascii_case(trimmed))
+        {
+            return ex.clone();
+        }
+        if let Some(ex) = state
+            .exercises
+            .iter()
+            .find(|e| e.owner_user_id.is_none() && e.name.eq_ignore_ascii_case(trimmed))
+        {
+            return ex.clone();
+        }
+        let created = Exercise {
+            id: Uuid::new_v4(),
+            owner_user_id: Some(user_id),
+            name: trimmed.to_string(),
+            muscle_group: "Custom".to_string(),
+            equipment: None,
+            default_unit: WeightUnit::Lb,
+            notes: None,
+        };
+        state.exercises.push(created.clone());
+        created
+    }
+}
+
+#[async_trait]
+impl GymRepository for InMemoryRepo {
+    async fn ping(&self) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn get_user(&self, user_id: Uuid) -> AppResult<Option<User>> {
+        let state = self.state.read().unwrap();
+        Ok(state.users.get(&user_id).cloned())
+    }
+
+    async fn verify_api_token(&self, token_hash: &str) -> AppResult<Option<ApiTokenMetadata>> {
+        let mut state = self.state.write().unwrap();
+        let now = Utc::now();
+        let Some(token) = state.tokens_by_hash.get_mut(token_hash) else {
+            return Ok(None);
+        };
+        if token.revoked_at.is_some() {
+            return Ok(None);
+        }
+        if let Some(exp) = token.expires_at
+            && exp <= now
+        {
+            return Ok(None);
+        }
+        token.last_used_at = Some(now);
+        Ok(Some(token.clone()))
+    }
+
+    async fn upsert_named_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        scopes: &[String],
+    ) -> AppResult<ApiTokenMetadata> {
+        let mut state = self.state.write().unwrap();
+        // Remove previous hash for same (user_id, name)
+        state
+            .tokens_by_hash
+            .retain(|_, v| !(v.user_id == user_id && v.name == name));
+
+        let record = ApiTokenMetadata {
+            id: Uuid::new_v4(),
+            user_id,
+            name: name.to_string(),
+            scopes: scopes.to_vec(),
+            last_used_at: None,
+            expires_at: None,
+            revoked_at: None,
+            created_at: Utc::now(),
+        };
+        state
+            .tokens_by_hash
+            .insert(token_hash.to_string(), record.clone());
+        Ok(record)
+    }
+
+    async fn list_api_tokens(&self, user_id: Uuid) -> AppResult<Vec<ApiTokenMetadata>> {
+        let state = self.state.read().unwrap();
+        let mut list: Vec<ApiTokenMetadata> = state
+            .tokens_by_hash
+            .values()
+            .filter(|t| t.user_id == user_id)
+            .cloned()
+            .collect();
+        list.sort_by_key(|t| t.created_at);
+        Ok(list)
+    }
+
+    async fn revoke_api_token(&self, user_id: Uuid, token_id: Uuid) -> AppResult<bool> {
+        let mut state = self.state.write().unwrap();
+        for token in state.tokens_by_hash.values_mut() {
+            if token.user_id == user_id && token.id == token_id && token.revoked_at.is_none() {
+                token.revoked_at = Some(Utc::now());
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn get_active_plan(&self, user_id: Uuid) -> AppResult<Option<WorkoutPlan>> {
+        let state = self.state.read().unwrap();
+        Ok(state
+            .plans
+            .iter()
+            .find(|p| p.user_id == user_id && p.is_active)
+            .cloned())
+    }
+
+    async fn import_plan(&self, user_id: Uuid, parsed: &ParsedPlan) -> AppResult<WorkoutPlan> {
+        let mut state = self.state.write().unwrap();
+        for plan in &mut state.plans {
+            if plan.user_id == user_id {
+                plan.is_active = false;
+            }
+        }
+
+        let plan_id = Uuid::new_v4();
+        let mut days = Vec::with_capacity(parsed.days.len());
+
+        for (day_idx, parsed_day) in parsed.days.iter().enumerate() {
+            let day_id = Uuid::new_v4();
+            let mut prescribed = Vec::with_capacity(parsed_day.exercises.len());
+            for (ex_idx, ex) in parsed_day.exercises.iter().enumerate() {
+                let resolved = Self::resolve_or_create_inner(&mut state, user_id, &ex.name);
+                prescribed.push(PrescribedExercise {
+                    id: Uuid::new_v4(),
+                    exercise: resolved,
+                    sort_order: (ex_idx + 1) as i32,
+                    target_sets: ex.target_sets,
+                    target_rep_min: ex.rep_min,
+                    target_rep_max: ex.rep_max,
+                    target_rir: None,
+                    notes: None,
+                });
+            }
+
+            let subtitle = prescribed
+                .iter()
+                .take(3)
+                .map(|p| p.exercise.name.as_str())
+                .collect::<Vec<_>>()
+                .join(" · ");
+
+            days.push(PlanDay {
+                id: day_id,
+                plan_id,
+                name: parsed_day.name.clone(),
+                day_order: (day_idx + 1) as i32,
+                focus_subtitle: Some(subtitle),
+                notes: None,
+                exercises: prescribed,
+            });
+        }
+
+        let plan = WorkoutPlan {
+            id: plan_id,
+            user_id,
+            name: parsed.plan_name.clone(),
+            description: Some(format!("{}-day split", days.len())),
+            is_active: true,
+            days,
+        };
+        state.plans.push(plan.clone());
+        Ok(plan)
+    }
+
+    async fn add_exercise_to_plan_day(
+        &self,
+        user_id: Uuid,
+        plan_day_id: Uuid,
+        input: UpsertPlanDayExerciseInput,
+    ) -> AppResult<PlanDay> {
+        let mut state = self.state.write().unwrap();
+        let resolved = Self::resolve_or_create_inner(&mut state, user_id, &input.exercise_name);
+
+        let Some(day) = state
+            .plans
+            .iter_mut()
+            .filter(|p| p.user_id == user_id)
+            .flat_map(|p| p.days.iter_mut())
+            .find(|d| d.id == plan_day_id)
+        else {
+            return Err(AppError::NotFound(format!(
+                "Plan day {plan_day_id} not found"
+            )));
+        };
+
+        let next_order = day
+            .exercises
+            .iter()
+            .map(|e| e.sort_order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+
+        day.exercises.push(PrescribedExercise {
+            id: Uuid::new_v4(),
+            exercise: resolved,
+            sort_order: next_order,
+            target_sets: input.target_sets,
+            target_rep_min: input.target_rep_min,
+            target_rep_max: input.target_rep_max,
+            target_rir: input.target_rir,
+            notes: input.notes,
+        });
+
+        Ok(day.clone())
+    }
+
+    async fn upsert_plan_day(
+        &self,
+        user_id: Uuid,
+        day_name: &str,
+        exercises: Vec<UpsertPlanDayExerciseInput>,
+        focus_subtitle: Option<String>,
+    ) -> AppResult<PlanDay> {
+        let mut state = self.state.write().unwrap();
+
+        let mut resolved_items = Vec::with_capacity(exercises.len());
+        for (idx, item) in exercises.into_iter().enumerate() {
+            let ex = Self::resolve_or_create_inner(&mut state, user_id, &item.exercise_name);
+            resolved_items.push(PrescribedExercise {
+                id: Uuid::new_v4(),
+                exercise: ex,
+                sort_order: (idx + 1) as i32,
+                target_sets: item.target_sets,
+                target_rep_min: item.target_rep_min,
+                target_rep_max: item.target_rep_max,
+                target_rir: item.target_rir,
+                notes: item.notes,
+            });
+        }
+
+        let subtitle = focus_subtitle.or_else(|| {
+            Some(
+                resolved_items
+                    .iter()
+                    .take(3)
+                    .map(|p| p.exercise.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )
+        });
+
+        let plan_idx = match state
+            .plans
+            .iter()
+            .position(|p| p.user_id == user_id && p.is_active)
+        {
+            Some(idx) => idx,
+            None => {
+                let plan_id = Uuid::new_v4();
+                state.plans.push(WorkoutPlan {
+                    id: plan_id,
+                    user_id,
+                    name: "My Split".to_string(),
+                    description: None,
+                    is_active: true,
+                    days: Vec::new(),
+                });
+                state.plans.len() - 1
+            }
+        };
+
+        let plan = &mut state.plans[plan_idx];
+        if let Some(existing) = plan
+            .days
+            .iter_mut()
+            .find(|d| d.name.eq_ignore_ascii_case(day_name.trim()))
+        {
+            existing.focus_subtitle = subtitle;
+            existing.exercises = resolved_items;
+            return Ok(existing.clone());
+        }
+
+        let next_order = plan.days.iter().map(|d| d.day_order).max().unwrap_or(0) + 1;
+        let new_day = PlanDay {
+            id: Uuid::new_v4(),
+            plan_id: plan.id,
+            name: day_name.trim().to_string(),
+            day_order: next_order,
+            focus_subtitle: subtitle,
+            notes: None,
+            exercises: resolved_items,
+        };
+        plan.days.push(new_day.clone());
+        Ok(new_day)
+    }
+
+    async fn list_exercises(&self, user_id: Uuid) -> AppResult<Vec<Exercise>> {
+        let state = self.state.read().unwrap();
+        let mut list: Vec<Exercise> = state
+            .exercises
+            .iter()
+            .filter(|e| e.owner_user_id.is_none() || e.owner_user_id == Some(user_id))
+            .cloned()
+            .collect();
+        list.sort_by_key(|a| a.name.to_lowercase());
+        Ok(list)
+    }
+
+    async fn resolve_or_create_exercise(&self, user_id: Uuid, name: &str) -> AppResult<Exercise> {
+        let mut state = self.state.write().unwrap();
+        Ok(Self::resolve_or_create_inner(&mut state, user_id, name))
+    }
+
+    async fn list_sessions(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+        before: Option<DateTime<Utc>>,
+    ) -> AppResult<Vec<WorkoutSession>> {
+        let state = self.state.read().unwrap();
+        let mut list: Vec<WorkoutSession> = state
+            .sessions
+            .values()
+            .filter(|s| s.user_id == user_id)
+            .filter(|s| before.map(|b| s.started_at < b).unwrap_or(true))
+            .cloned()
+            .collect();
+        list.sort_by_key(|a| std::cmp::Reverse(a.started_at));
+        list.truncate(limit.clamp(1, 200) as usize);
+        Ok(list)
+    }
+
+    async fn sync_sessions(
+        &self,
+        user_id: Uuid,
+        sessions: Vec<SyncSessionInput>,
+    ) -> AppResult<SyncSessionsResult> {
+        let mut state = self.state.write().unwrap();
+        let mut synced_session_ids = Vec::with_capacity(sessions.len());
+        let mut exercise_id_map = HashMap::new();
+        let mut synced_set_count = 0usize;
+
+        for input in sessions {
+            if let Some(existing) = state.sessions.get(&input.id)
+                && existing.user_id != user_id
+            {
+                return Err(AppError::Forbidden(format!(
+                    "Session {} belongs to another user",
+                    input.id
+                )));
+            }
+
+            let mut sets = Vec::with_capacity(input.sets.len());
+            for set_in in input.sets {
+                let canonical =
+                    Self::resolve_or_create_inner(&mut state, user_id, &set_in.exercise_name);
+                if let Some(client_ex_id) = set_in.exercise_id
+                    && client_ex_id != canonical.id
+                {
+                    exercise_id_map.insert(client_ex_id, canonical.id);
+                }
+                sets.push(SetEntry {
+                    id: set_in.id,
+                    session_id: input.id,
+                    exercise_id: canonical.id,
+                    exercise_name: canonical.name,
+                    plan_day_exercise_id: set_in.plan_day_exercise_id,
+                    set_number: set_in.set_number,
+                    weight: set_in.weight,
+                    unit: set_in.unit,
+                    reps: set_in.reps,
+                    rir: set_in.rir,
+                    is_warmup: set_in.is_warmup,
+                    notes: set_in.notes,
+                    logged_at: set_in.logged_at,
+                });
+            }
+
+            synced_set_count += sets.len();
+            synced_session_ids.push(input.id);
+
+            state.sessions.insert(
+                input.id,
+                WorkoutSession {
+                    id: input.id,
+                    user_id,
+                    plan_day_id: input.plan_day_id,
+                    title: input.title,
+                    started_at: input.started_at,
+                    completed_at: input.completed_at,
+                    bodyweight: input.bodyweight,
+                    bodyweight_unit: input.bodyweight_unit,
+                    notes: input.notes,
+                    sets,
+                },
+            );
+        }
+
+        Ok(SyncSessionsResult {
+            synced_session_ids,
+            exercise_id_map,
+            synced_set_count,
+        })
+    }
+}

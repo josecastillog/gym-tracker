@@ -1,0 +1,113 @@
+name: Backend Deploy (Azure Container Apps)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: backend-deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/gym-tracker-api
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set lowercase image tag
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "repo=ghcr.io/${OWNER_LOWER}/gym-tracker-api" >> "$GITHUB_OUTPUT"
+          echo "tag=ghcr.io/${OWNER_LOWER}/gym-tracker-api:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push immutable image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.repo }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  migrate-and-deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Login to GHCR for migration runner
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run database migrations before rollout (external DB only)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            docker run --rm \
+              -e DATABASE_URL="$DATABASE_URL" \
+              -e LOG_FORMAT=pretty \
+              "${{ needs.build-and-push.outputs.image_tag }}" migrate
+          else
+            echo "No external DATABASE_URL secret configured; Container App runs SQLx migrations on startup."
+          fi
+
+      - name: Login to Azure via OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy revision to Azure Container Apps
+        env:
+          AZ_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          az containerapp update \
+            --name "$APP_NAME" \
+            --resource-group "$AZ_RG" \
+            --image "$IMAGE_TAG" \
+            --revision-suffix "sha-${GITHUB_SHA::7}"
+
+      - name: Smoke test /healthz and /readyz
+        env:
+          AZ_RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+        run: |
+          FQDN=$(az containerapp show \
+            --name "$APP_NAME" \
+            --resource-group "$AZ_RG" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          echo "Testing https://${FQDN}"
+          curl -fsS --retry 6 --retry-delay 5 "https://${FQDN}/healthz"
+          curl -fsS --retry 6 --retry-delay 5 "https://${FQDN}/readyz"

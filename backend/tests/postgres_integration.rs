@@ -1,0 +1,142 @@
+use chrono::Utc;
+use uuid::Uuid;
+
+use gym_tracker_api::{
+    auth::{SCOPE_API, hash_token},
+    config::DEFAULT_PERSONAL_USER_ID,
+    domain::{
+        models::{SyncSessionInput, SyncSetInput, WeightUnit},
+        plan_parser::parse_plan_text,
+    },
+    repo::{GymRepository, postgres::PostgresRepo},
+};
+
+/// Real PostgreSQL integration test.
+/// Runs automatically when `TEST_DATABASE_URL` is set (e.g. local docker-compose or GitHub Actions CI).
+#[tokio::test]
+async fn postgres_migrations_and_roundtrip_sync() {
+    let Ok(db_url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("Skipping Postgres integration test (TEST_DATABASE_URL not set)");
+        return;
+    };
+
+    let repo = PostgresRepo::connect(&db_url, 4)
+        .await
+        .expect("connect to test postgres");
+    repo.run_migrations().await.expect("run migrations");
+    repo.ping().await.expect("ping db");
+
+    // Verify seeded user and active plan
+    let user = repo
+        .get_user(DEFAULT_PERSONAL_USER_ID)
+        .await
+        .unwrap()
+        .expect("seeded personal user");
+    assert_eq!(user.display_name, "Personal");
+
+    let active_plan = repo
+        .get_active_plan(DEFAULT_PERSONAL_USER_ID)
+        .await
+        .unwrap()
+        .expect("seeded plan");
+    assert!(!active_plan.days.is_empty());
+
+    // Token lifecycle (create -> verify -> revoke)
+    let raw = format!("gt_live_pg_test_{}", Uuid::new_v4());
+    let hash = hash_token(&raw);
+    let meta = repo
+        .upsert_named_token(
+            DEFAULT_PERSONAL_USER_ID,
+            "pg-test-token",
+            &hash,
+            &[SCOPE_API.to_string()],
+        )
+        .await
+        .unwrap();
+    let verified = repo
+        .verify_api_token(&hash)
+        .await
+        .unwrap()
+        .expect("valid token");
+    assert_eq!(verified.id, meta.id);
+    assert!(
+        repo.revoke_api_token(DEFAULT_PERSONAL_USER_ID, meta.id)
+            .await
+            .unwrap()
+    );
+    assert!(repo.verify_api_token(&hash).await.unwrap().is_none());
+
+    // Import plan + idempotent session sync with freeform exercise resolution
+    let parsed = parse_plan_text(
+        "CI Split\n\nDAY A\nBarbell Squat (4x6-10)\nIncline Chest Press Machine (4x8-12)",
+    )
+    .unwrap();
+    let imported = repo
+        .import_plan(DEFAULT_PERSONAL_USER_ID, &parsed)
+        .await
+        .unwrap();
+    assert_eq!(imported.name, "CI Split");
+
+    let session_id = Uuid::new_v4();
+    let local_ex_id = Uuid::new_v4();
+    let set_id = Uuid::new_v4();
+    let sync_res = repo
+        .sync_sessions(
+            DEFAULT_PERSONAL_USER_ID,
+            vec![SyncSessionInput {
+                id: session_id,
+                plan_day_id: Some(imported.days[0].id),
+                title: "DAY A".to_string(),
+                started_at: Utc::now(),
+                completed_at: Some(Utc::now()),
+                bodyweight: Some(175.5),
+                bodyweight_unit: WeightUnit::Lb,
+                notes: Some("CI sync test".to_string()),
+                sets: vec![
+                    SyncSetInput {
+                        id: set_id,
+                        exercise_id: Some(local_ex_id),
+                        exercise_name: "barbell squat".to_string(),
+                        plan_day_exercise_id: Some(imported.days[0].exercises[0].id),
+                        set_number: 1,
+                        weight: 225.0,
+                        unit: WeightUnit::Lb,
+                        reps: 8,
+                        rir: Some(2.0),
+                        is_warmup: false,
+                        notes: None,
+                        logged_at: Utc::now(),
+                    },
+                    SyncSetInput {
+                        id: Uuid::new_v4(),
+                        exercise_id: None,
+                        exercise_name: "Custom Cable Fly".to_string(),
+                        plan_day_exercise_id: None,
+                        set_number: 1,
+                        weight: 40.0,
+                        unit: WeightUnit::Lb,
+                        reps: 15,
+                        rir: None,
+                        is_warmup: false,
+                        notes: None,
+                        logged_at: Utc::now(),
+                    },
+                ],
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(sync_res.synced_set_count, 2);
+    assert!(sync_res.exercise_id_map.contains_key(&local_ex_id));
+
+    let sessions = repo
+        .list_sessions(DEFAULT_PERSONAL_USER_ID, 5, None)
+        .await
+        .unwrap();
+    let synced = sessions
+        .iter()
+        .find(|s| s.id == session_id)
+        .expect("synced session");
+    assert_eq!(synced.sets.len(), 2);
+}
