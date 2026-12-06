@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HistoryView: View {
     @Environment(GymStore.self) private var store
@@ -308,7 +309,7 @@ private struct SessionDetailView: View {
                     }
                     .padding(16)
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.immediately)
                 .background(AppTheme.canvas)
                 .navigationTitle(session.title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -330,6 +331,20 @@ private struct SessionDetailView: View {
                         } label: {
                             Image(systemName: "ellipsis")
                         }
+                    }
+
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Done") {
+                            UIApplication.shared.sendAction(
+                                #selector(UIResponder.resignFirstResponder),
+                                to: nil,
+                                from: nil,
+                                for: nil
+                            )
+                        }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(AppTheme.accent)
                     }
                 }
                 .confirmationDialog("Delete \(session.title)?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {

@@ -67,7 +67,7 @@ struct ActiveWorkoutView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(.immediately)
         .background(AppTheme.canvas)
         .safeAreaInset(edge: .bottom) {
             if let endDate = restEndDate {
@@ -97,6 +97,19 @@ struct ActiveWorkoutView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Finish") {
                     showingFinishSheet = true
+                }
+                .fontWeight(.semibold)
+                .foregroundStyle(AppTheme.accent)
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    UIApplication.shared.sendAction(
+                        #selector(UIResponder.resignFirstResponder),
+                        to: nil,
+                        from: nil,
+                        for: nil
+                    )
                 }
                 .fontWeight(.semibold)
                 .foregroundStyle(AppTheme.accent)
