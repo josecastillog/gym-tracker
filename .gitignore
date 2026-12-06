@@ -1,0 +1,15 @@
+# macOS / Xcode
+.DS_Store
+*.xcuserstate
+xcuserdata/
+DerivedData/
+build/
+
+# Environments & Secrets
+.env
+.env.*
+!.env.example
+ios/GymTracker/Secrets.xcconfig
+
+# Rust (future)
+backend/target/

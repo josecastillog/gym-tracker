@@ -1,0 +1,354 @@
+import SwiftUI
+
+struct PlanHomeView: View {
+    @Environment(GymStore.self) private var store
+    let onStartedWorkout: () -> Void
+
+    @State private var showingImportPlan = false
+
+    private var readyToProgressCount: Int {
+        guard let days = store.activePlan?.days else { return 0 }
+        return days.flatMap(\.exercises).filter {
+            if case .increaseWeight = store.progressionStatus(for: $0) { return true }
+            return false
+        }.count
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if let plan = store.activePlan {
+                        // Subtle split subtitle
+                        HStack(spacing: 8) {
+                            Text(plan.name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Text("\(plan.days.count) days")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if readyToProgressCount > 0 {
+                                Text("·")
+                                    .foregroundStyle(.tertiary)
+                                Text("\(readyToProgressCount) ready ↑")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+
+                        let sortedDays = plan.days.sorted { $0.dayOrder < $1.dayOrder }
+                        if let upNext = sortedDays.first {
+                            NavigationLink {
+                                PlanDayDetailView(day: upNext, onStart: {
+                                    store.startSession(for: upNext)
+                                    onStartedWorkout()
+                                })
+                            } label: {
+                                HeroDayCard(day: upNext, badgeText: "UP NEXT") {
+                                    store.startSession(for: upNext)
+                                    onStartedWorkout()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if sortedDays.count > 1 {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("ALL SPLIT DAYS")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+
+                                VStack(spacing: 0) {
+                                    ForEach(Array(sortedDays.dropFirst().enumerated()), id: \.element.id) { idx, day in
+                                        if idx > 0 { Divider().padding(.leading, 16) }
+                                        HStack(spacing: 12) {
+                                            NavigationLink {
+                                                PlanDayDetailView(day: day, onStart: {
+                                                    store.startSession(for: day)
+                                                    onStartedWorkout()
+                                                })
+                                            } label: {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(day.name)
+                                                        .font(.system(.headline, design: .rounded))
+                                                        .foregroundStyle(.primary)
+                                                    Text("\(day.exercises.count) exercises · \(day.focusSubtitle)")
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.vertical, 14)
+                                                .contentShape(Rectangle())
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            Button {
+                                                store.startSession(for: day)
+                                                onStartedWorkout()
+                                            } label: {
+                                                Text("Start")
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 7)
+                                                    .background(AppTheme.accentSoft, in: Capsule())
+                                                    .foregroundStyle(AppTheme.accent)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                        .padding(.horizontal, 16)
+                                    }
+                                }
+                                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 28)
+            }
+            .background(AppTheme.canvas)
+            .navigationTitle("Plan")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingImportPlan = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingImportPlan) {
+                PlanImportSheet()
+            }
+        }
+    }
+}
+
+struct HeroDayCard: View {
+    let day: PlanDay
+    let badgeText: String
+    let onStart: () -> Void
+
+    private var exercisePreview: String {
+        let names = day.exercises.sorted { $0.sortOrder < $1.sortOrder }.map(\.exercise.name)
+        if names.count <= 3 { return names.joined(separator: " · ") }
+        return "\(names[0]) · \(names[1]) · \(names[2]) +\(names.count - 3)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(badgeText)
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(AppTheme.accentSoft, in: Capsule())
+                    .foregroundStyle(AppTheme.accent)
+
+                Spacer()
+
+                Text("\(day.exercises.count) exercises")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(day.name)
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(.primary)
+
+                Text(exercisePreview)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            Button(action: onStart) {
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill")
+                        .font(.subheadline)
+                    Text("Start \(day.name)")
+                        .font(.system(.headline, design: .rounded, weight: .semibold))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .padding(18)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
+    }
+}
+
+struct PlanDayDetailView: View {
+    @Environment(GymStore.self) private var store
+    let day: PlanDay
+    let onStart: () -> Void
+
+    @State private var showingAddExercise = false
+    @State private var selectedExerciseForProgress: Exercise?
+
+    private var currentDay: PlanDay {
+        store.activePlan?.days.first(where: { $0.id == day.id }) ?? day
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                VStack(spacing: 0) {
+                    let sorted = currentDay.exercises.sorted { $0.sortOrder < $1.sortOrder }
+                    ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, item in
+                        if idx > 0 { Divider().padding(.leading, 48) }
+                        let status = store.progressionStatus(for: item)
+                        Button {
+                            selectedExerciseForProgress = item.exercise
+                        } label: {
+                            HStack(alignment: .center, spacing: 14) {
+                                Text("\(item.sortOrder)")
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.exercise.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+
+                                    if let last = store.lastSessionSummary(for: item.exercise.id) {
+                                        Text(last)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    if case .increaseWeight(let msg) = status {
+                                        Text(msg)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+
+                                Spacer()
+
+                                Text(item.prescriptionText)
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
+
+                Button(action: onStart) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill")
+                        Text("Start \(currentDay.name)")
+                            .font(.system(.headline, design: .rounded, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(AppTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(16)
+        }
+        .background(AppTheme.canvas)
+        .navigationTitle(currentDay.name)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingAddExercise = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+            }
+        }
+        .sheet(isPresented: $showingAddExercise) {
+            FreeformExerciseSheet { name, sets, repMin, repMax in
+                store.addExerciseToDay(dayId: currentDay.id, exerciseName: name, targetSets: sets, repMin: repMin, repMax: repMax)
+            }
+        }
+        .sheet(item: $selectedExerciseForProgress) { exercise in
+            ExerciseProgressSheet(exercise: exercise)
+        }
+    }
+}
+
+struct FreeformExerciseSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(GymStore.self) private var store
+
+    let onSave: (String, Int, Int, Int) -> Void
+
+    @State private var name = ""
+    @State private var targetSets = 3
+    @State private var repMin = 8
+    @State private var repMax = 12
+
+    private var suggestions: [Exercise] {
+        let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return Array(store.exercises.prefix(6)) }
+        return store.exercises.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Exercise Name") {
+                    TextField("e.g. Cable Crossover", text: $name)
+                        .autocorrectionDisabled()
+                }
+
+                if !suggestions.isEmpty {
+                    Section("Previous Exercises") {
+                        ForEach(suggestions.prefix(5)) { exercise in
+                            Button(exercise.name) {
+                                name = exercise.name
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    }
+                }
+
+                Section("Target") {
+                    Stepper("Sets: \(targetSets)", value: $targetSets, in: 1...8)
+                    Stepper("Min Reps: \(repMin)", value: $repMin, in: 1...repMax)
+                    Stepper("Max Reps: \(repMax)", value: $repMax, in: repMin...30)
+                }
+            }
+            .navigationTitle("Add Exercise")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        onSave(name, targetSets, repMin, repMax)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+}

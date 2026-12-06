@@ -1,0 +1,466 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class GymStore {
+    var plans: [WorkoutPlan]
+    var exercises: [Exercise]
+    var sessions: [WorkoutSession]
+    var activeSession: WorkoutSession?
+
+    init() {
+        let seeded = DummySeedData.makeSeed()
+        self.exercises = seeded.exercises
+        self.plans = seeded.plans
+        self.sessions = seeded.sessions
+        self.activeSession = nil
+    }
+
+    var activePlan: WorkoutPlan? {
+        plans.first(where: \.isActive) ?? plans.first
+    }
+
+    func startSession(for day: PlanDay) {
+        let blocks: [SessionExerciseBlock] = day.exercises
+            .sorted { $0.sortOrder < $1.sortOrder }
+            .map { prescribed in
+                let prior = latestCompletedBlock(for: prescribed.exercise.id)
+                let defaultWeight = prior?.completedWorkingSets.first?.weight ?? 0
+                let defaultUnit = prior?.completedWorkingSets.first?.unit ?? prescribed.exercise.defaultUnit
+                let sets = (1...prescribed.targetSets).map { setNum in
+                    let priorReps = prior?.completedWorkingSets.first(where: { $0.setNumber == setNum })?.reps
+                        ?? prescribed.targetRepMin
+                    return LoggedSet(
+                        setNumber: setNum,
+                        weight: defaultWeight,
+                        unit: defaultUnit,
+                        reps: priorReps,
+                        rir: prescribed.targetRir,
+                        isWarmup: false,
+                        isCompleted: false
+                    )
+                }
+                return SessionExerciseBlock(
+                    exercise: prescribed.exercise,
+                    prescription: prescribed,
+                    sets: sets
+                )
+            }
+
+        activeSession = WorkoutSession(
+            planDayId: day.id,
+            title: day.name,
+            startedAt: .now,
+            blocks: blocks
+        )
+    }
+
+    func finishActiveSession() {
+        guard var session = activeSession else { return }
+        session.completedAt = .now
+        sessions.insert(session, at: 0)
+        activeSession = nil
+    }
+
+    func discardActiveSession() {
+        activeSession = nil
+    }
+
+    func addSet(to blockId: UUID) {
+        guard var session = activeSession,
+              let idx = session.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+        let last = session.blocks[idx].sets.last
+        let nextNum = (last?.setNumber ?? 0) + 1
+        session.blocks[idx].sets.append(
+            LoggedSet(
+                setNumber: nextNum,
+                weight: last?.weight ?? 0,
+                unit: last?.unit ?? session.blocks[idx].exercise.defaultUnit,
+                reps: last?.reps ?? session.blocks[idx].prescription?.targetRepMin ?? 10,
+                rir: last?.rir,
+                isWarmup: false,
+                isCompleted: false
+            )
+        )
+        activeSession = session
+    }
+
+    func updateSet(blockId: UUID, setId: UUID, weight: Double? = nil, reps: Int? = nil, rir: Double?? = nil, isCompleted: Bool? = nil, propagateWeightToUncompleted: Bool = false) {
+        guard var session = activeSession,
+              let bIdx = session.blocks.firstIndex(where: { $0.id == blockId }),
+              let sIdx = session.blocks[bIdx].sets.firstIndex(where: { $0.id == setId }) else { return }
+
+        if let weight {
+            session.blocks[bIdx].sets[sIdx].weight = max(0, weight)
+            if propagateWeightToUncompleted {
+                for i in session.blocks[bIdx].sets.indices where i > sIdx && !session.blocks[bIdx].sets[i].isCompleted {
+                    session.blocks[bIdx].sets[i].weight = max(0, weight)
+                }
+            }
+        }
+        if let reps {
+            session.blocks[bIdx].sets[sIdx].reps = max(0, reps)
+        }
+        if let rir {
+            session.blocks[bIdx].sets[sIdx].rir = rir
+        }
+        if let isCompleted {
+            session.blocks[bIdx].sets[sIdx].isCompleted = isCompleted
+        }
+
+        activeSession = session
+    }
+
+    func latestCompletedBlock(for exerciseId: UUID) -> SessionExerciseBlock? {
+        for session in sessions {
+            if let block = session.blocks.first(where: { $0.exercise.id == exerciseId && !$0.completedWorkingSets.isEmpty }) {
+                return block
+            }
+        }
+        return nil
+    }
+
+    func lastSessionSummary(for exerciseId: UUID) -> String? {
+        guard let block = latestCompletedBlock(for: exerciseId) else { return nil }
+        let working = block.completedWorkingSets
+        guard let first = working.first else { return nil }
+        let weightStr = first.weight.truncatingRemainder(dividingBy: 1) == 0
+            ? String(Int(first.weight))
+            : String(format: "%.1f", first.weight)
+        let repsStr = working.map { String($0.reps) }.joined(separator: " ")
+        return "Last: \(weightStr) \(first.unit.rawValue) · \(repsStr)"
+    }
+
+    func progressionStatus(for prescribed: PrescribedExercise) -> ProgressionStatus {
+        guard let block = latestCompletedBlock(for: prescribed.exercise.id) else {
+            return .unlogged
+        }
+        let sets = block.completedWorkingSets
+        guard !sets.isEmpty else { return .unlogged }
+
+        let allHitCeiling = sets.count >= prescribed.targetSets && sets.allSatisfy { $0.reps >= prescribed.targetRepMax }
+        let anyInRange = sets.contains { $0.reps >= prescribed.targetRepMin }
+
+        if allHitCeiling {
+            return .increaseWeight("Hit \(prescribed.targetSets)×\(prescribed.targetRepMax)+ — bump weight")
+        } else if anyInRange {
+            return .addReps("Aim for \(prescribed.targetRepMax) reps across all \(prescribed.targetSets) sets")
+        } else {
+            return .hold("Below \(prescribed.targetRepMin) reps — repeat weight")
+        }
+    }
+
+    func exerciseHistory(for exerciseId: UUID) -> [(session: WorkoutSession, block: SessionExerciseBlock)] {
+        sessions.compactMap { session in
+            guard let block = session.blocks.first(where: { $0.exercise.id == exerciseId && !$0.completedWorkingSets.isEmpty }) else {
+                return nil
+            }
+            return (session, block)
+        }
+    }
+
+    func resolveOrCreateExercise(named rawName: String) -> Exercise {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = exercises.first(where: { $0.name.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
+            return existing
+        }
+        let created = Exercise(name: trimmed, muscleGroup: "Custom", equipment: "Custom")
+        exercises.append(created)
+        return created
+    }
+
+    func importPlanText(_ raw: String) -> Bool {
+        guard let parsed = PlanTextParser.parse(raw) else { return false }
+
+        for i in plans.indices {
+            plans[i].isActive = false
+        }
+
+        let planDays: [PlanDay] = parsed.days.enumerated().map { dayOffset, parsedDay in
+            let prescribed = parsedDay.exercises.enumerated().map { exOffset, ex in
+                let resolved = resolveOrCreateExercise(named: ex.name)
+                return PrescribedExercise(
+                    exercise: resolved,
+                    sortOrder: exOffset + 1,
+                    targetSets: ex.targetSets,
+                    targetRepMin: ex.repMin,
+                    targetRepMax: ex.repMax
+                )
+            }
+            let subtitle = prescribed.prefix(3).map(\.exercise.name).joined(separator: " · ")
+            return PlanDay(
+                name: parsedDay.name,
+                dayOrder: dayOffset + 1,
+                focusSubtitle: subtitle,
+                exercises: prescribed
+            )
+        }
+
+        let newPlan = WorkoutPlan(
+            name: parsed.planName,
+            description: "\(planDays.count)-day split",
+            isActive: true,
+            days: planDays
+        )
+        plans.insert(newPlan, at: 0)
+        return true
+    }
+
+    func addExerciseToDay(dayId: UUID, exerciseName: String, targetSets: Int, repMin: Int, repMax: Int) {
+        let trimmed = exerciseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let planIdx = plans.firstIndex(where: { $0.days.contains(where: { $0.id == dayId }) }),
+              let dayIdx = plans[planIdx].days.firstIndex(where: { $0.id == dayId }) else { return }
+
+        let exercise = resolveOrCreateExercise(named: trimmed)
+        let nextOrder = (plans[planIdx].days[dayIdx].exercises.map(\.sortOrder).max() ?? 0) + 1
+        let item = PrescribedExercise(
+            exercise: exercise,
+            sortOrder: nextOrder,
+            targetSets: targetSets,
+            targetRepMin: repMin,
+            targetRepMax: repMax
+        )
+        plans[planIdx].days[dayIdx].exercises.append(item)
+    }
+
+    func addFreeformExerciseToActiveSession(name: String, sets: Int = 3, repMin: Int = 8, repMax: Int = 12) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, var session = activeSession else { return }
+        let exercise = resolveOrCreateExercise(named: trimmed)
+        let prior = latestCompletedBlock(for: exercise.id)
+        let defaultWeight = prior?.completedWorkingSets.first?.weight ?? 0
+        let loggedSets = (1...max(1, sets)).map { setNum in
+            LoggedSet(setNumber: setNum, weight: defaultWeight, unit: exercise.defaultUnit, reps: repMin)
+        }
+        let rx = PrescribedExercise(exercise: exercise, sortOrder: session.blocks.count + 1, targetSets: sets, targetRepMin: repMin, targetRepMax: repMax)
+        session.blocks.append(SessionExerciseBlock(exercise: exercise, prescription: rx, sets: loggedSets))
+        activeSession = session
+    }
+}
+
+enum PlanTextParser {
+    struct ParsedPlanExercise: Equatable {
+        let name: String
+        let targetSets: Int
+        let repMin: Int
+        let repMax: Int
+    }
+
+    struct ParsedPlanDay: Equatable {
+        let name: String
+        let exercises: [ParsedPlanExercise]
+    }
+
+    struct ParsedPlan: Equatable {
+        let planName: String
+        let days: [ParsedPlanDay]
+    }
+
+    static func parse(_ raw: String) -> ParsedPlan? {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        guard !lines.isEmpty else { return nil }
+
+        var idx = 0
+        var planName = "Custom Split"
+        if lines.count >= 2 && !hasPrescription(lines[0]) && !looksLikeDayHeader(lines[0]) {
+            planName = lines[0]
+            idx = 1
+        }
+
+        var days: [ParsedPlanDay] = []
+        var currentDayName: String?
+        var currentExercises: [ParsedPlanExercise] = []
+
+        while idx < lines.count {
+            let line = lines[idx]
+            if let rx = parsePrescriptionLine(line) {
+                if currentDayName == nil {
+                    currentDayName = "DAY 1"
+                }
+                currentExercises.append(rx)
+            } else {
+                if let existingDay = currentDayName, !currentExercises.isEmpty {
+                    days.append(ParsedPlanDay(name: existingDay, exercises: currentExercises))
+                    currentExercises = []
+                }
+                currentDayName = line
+            }
+            idx += 1
+        }
+
+        if let existingDay = currentDayName, !currentExercises.isEmpty {
+            days.append(ParsedPlanDay(name: existingDay, exercises: currentExercises))
+        }
+
+        return days.isEmpty ? nil : ParsedPlan(planName: planName, days: days)
+    }
+
+    private static func looksLikeDayHeader(_ line: String) -> Bool {
+        line.lowercased().hasPrefix("day ")
+    }
+
+    private static func hasPrescription(_ line: String) -> Bool {
+        parsePrescriptionLine(line) != nil
+    }
+
+    private static func parsePrescriptionLine(_ line: String) -> ParsedPlanExercise? {
+        guard let openIdx = line.lastIndex(of: "("), line.hasSuffix(")") else { return nil }
+        let name = String(line[..<openIdx]).trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+
+        let inner = String(line[line.index(after: openIdx)..<line.index(before: line.endIndex)])
+            .trimmingCharacters(in: .whitespaces)
+            .lowercased()
+            .replacingOccurrences(of: "×", with: "x")
+
+        let parts = inner.split(separator: "x", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let sets = Int(parts[0].trimmingCharacters(in: .whitespaces)), sets > 0 else {
+            return nil
+        }
+
+        let repPart = parts[1].trimmingCharacters(in: .whitespaces)
+        if let dashIdx = repPart.firstIndex(of: "-") {
+            guard let minR = Int(repPart[..<dashIdx]),
+                  let maxR = Int(repPart[repPart.index(after: dashIdx)...]),
+                  minR > 0, maxR >= minR else { return nil }
+            return ParsedPlanExercise(name: name, targetSets: sets, repMin: minR, repMax: maxR)
+        } else {
+            guard let exact = Int(repPart), exact > 0 else { return nil }
+            return ParsedPlanExercise(name: name, targetSets: sets, repMin: exact, repMax: exact)
+        }
+    }
+}
+
+private enum DummySeedData {
+    static func makeSeed() -> (exercises: [Exercise], plans: [WorkoutPlan], sessions: [WorkoutSession]) {
+        let squat = Exercise(name: "Barbell Squat", muscleGroup: "Legs", equipment: "Barbell")
+        let inclinePress = Exercise(name: "Incline Chest Press Machine", muscleGroup: "Chest", equipment: "Machine")
+        let latPulldown = Exercise(name: "Lat Pulldown", muscleGroup: "Back", equipment: "Cable")
+        let legCurl = Exercise(name: "Seated Leg Curl", muscleGroup: "Legs", equipment: "Machine")
+        let lateralRaise = Exercise(name: "Machine Lateral Raise", muscleGroup: "Shoulders", equipment: "Machine")
+        let facePull = Exercise(name: "Face Pull", muscleGroup: "Shoulders", equipment: "Cable")
+        let ropePushdown = Exercise(name: "Rope Pushdown", muscleGroup: "Arms", equipment: "Cable")
+        let dbCurl = Exercise(name: "Standing DB Curl", muscleGroup: "Arms", equipment: "Dumbbell")
+
+        // Day B exercises
+        let rdl = Exercise(name: "Romanian Deadlift", muscleGroup: "Legs", equipment: "Barbell")
+        let cableRow = Exercise(name: "Seated Cable Row", muscleGroup: "Back", equipment: "Cable")
+        let ohp = Exercise(name: "DB Shoulder Press", muscleGroup: "Shoulders", equipment: "Dumbbell")
+        let legExt = Exercise(name: "Leg Extension", muscleGroup: "Legs", equipment: "Machine")
+        let chestFly = Exercise(name: "Pec Deck Fly", muscleGroup: "Chest", equipment: "Machine")
+        let hammerCurl = Exercise(name: "Hammer Curl", muscleGroup: "Arms", equipment: "Dumbbell")
+
+        let allExercises = [
+            squat, inclinePress, latPulldown, legCurl, lateralRaise, facePull, ropePushdown, dbCurl,
+            rdl, cableRow, ohp, legExt, chestFly, hammerCurl,
+        ]
+
+        let dayAPrescribed: [PrescribedExercise] = [
+            PrescribedExercise(exercise: squat, sortOrder: 1, targetSets: 4, targetRepMin: 6, targetRepMax: 10),
+            PrescribedExercise(exercise: inclinePress, sortOrder: 2, targetSets: 4, targetRepMin: 8, targetRepMax: 12),
+            PrescribedExercise(exercise: latPulldown, sortOrder: 3, targetSets: 4, targetRepMin: 8, targetRepMax: 12),
+            PrescribedExercise(exercise: legCurl, sortOrder: 4, targetSets: 3, targetRepMin: 10, targetRepMax: 15),
+            PrescribedExercise(exercise: lateralRaise, sortOrder: 5, targetSets: 4, targetRepMin: 12, targetRepMax: 20),
+            PrescribedExercise(exercise: facePull, sortOrder: 6, targetSets: 2, targetRepMin: 15, targetRepMax: 20),
+            PrescribedExercise(exercise: ropePushdown, sortOrder: 7, targetSets: 3, targetRepMin: 10, targetRepMax: 15),
+            PrescribedExercise(exercise: dbCurl, sortOrder: 8, targetSets: 3, targetRepMin: 10, targetRepMax: 15),
+        ]
+
+        let dayBPrescribed: [PrescribedExercise] = [
+            PrescribedExercise(exercise: rdl, sortOrder: 1, targetSets: 3, targetRepMin: 6, targetRepMax: 10),
+            PrescribedExercise(exercise: cableRow, sortOrder: 2, targetSets: 4, targetRepMin: 8, targetRepMax: 12),
+            PrescribedExercise(exercise: ohp, sortOrder: 3, targetSets: 3, targetRepMin: 8, targetRepMax: 12),
+            PrescribedExercise(exercise: legExt, sortOrder: 4, targetSets: 3, targetRepMin: 10, targetRepMax: 15),
+            PrescribedExercise(exercise: chestFly, sortOrder: 5, targetSets: 3, targetRepMin: 12, targetRepMax: 15),
+            PrescribedExercise(exercise: hammerCurl, sortOrder: 6, targetSets: 3, targetRepMin: 10, targetRepMax: 15),
+        ]
+
+        let dayA = PlanDay(
+            name: "DAY A",
+            dayOrder: 1,
+            focusSubtitle: "Squat · Incline · Pulldown · Shoulders & Arms",
+            exercises: dayAPrescribed
+        )
+        let dayB = PlanDay(
+            name: "DAY B",
+            dayOrder: 2,
+            focusSubtitle: "RDL · Row · OHP · Accessories",
+            exercises: dayBPrescribed
+        )
+
+        let plan = WorkoutPlan(
+            name: "Full Body Split",
+            description: "2-day rotating hypertrophy split with double progression",
+            isActive: true,
+            days: [dayA, dayB]
+        )
+
+        let calendar = Calendar.current
+        let threeDaysAgo = calendar.date(byAdding: .day, value: -3, to: .now) ?? .now
+        let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: .now) ?? .now
+        let tenDaysAgo = calendar.date(byAdding: .day, value: -10, to: .now) ?? .now
+
+        func sets(_ weight: Double, _ reps: [Int], rir: Double? = nil) -> [LoggedSet] {
+            reps.enumerated().map { idx, rep in
+                LoggedSet(setNumber: idx + 1, weight: weight, unit: .lb, reps: rep, rir: rir, isCompleted: rep > 0)
+            }
+        }
+
+        let recentDayA = WorkoutSession(
+            planDayId: dayA.id,
+            title: "DAY A",
+            startedAt: threeDaysAgo,
+            completedAt: threeDaysAgo.addingTimeInterval(52 * 60),
+            notes: "Felt strong on incline press — ready to move up.",
+            blocks: [
+                SessionExerciseBlock(exercise: squat, prescription: dayAPrescribed[0], sets: []),
+                SessionExerciseBlock(exercise: inclinePress, prescription: dayAPrescribed[1], sets: sets(20, [12, 12, 12, 12], rir: 1.5)),
+                SessionExerciseBlock(exercise: latPulldown, prescription: dayAPrescribed[2], sets: sets(99, [12, 12, 12, 6], rir: 0.5)),
+                SessionExerciseBlock(exercise: legCurl, prescription: dayAPrescribed[3], sets: sets(44, [15, 15, 15], rir: 1.0)),
+                SessionExerciseBlock(exercise: lateralRaise, prescription: dayAPrescribed[4], sets: sets(33, [20, 13, 12, 10])),
+                SessionExerciseBlock(exercise: facePull, prescription: dayAPrescribed[5], sets: []),
+                SessionExerciseBlock(exercise: ropePushdown, prescription: dayAPrescribed[6], sets: sets(15, [15, 15, 10])),
+                SessionExerciseBlock(exercise: dbCurl, prescription: dayAPrescribed[7], sets: sets(10, [15, 10])),
+            ]
+        )
+
+        let priorDayB = WorkoutSession(
+            planDayId: dayB.id,
+            title: "DAY B",
+            startedAt: sevenDaysAgo,
+            completedAt: sevenDaysAgo.addingTimeInterval(47 * 60),
+            blocks: [
+                SessionExerciseBlock(exercise: rdl, prescription: dayBPrescribed[0], sets: sets(155, [8, 8, 7], rir: 2.0)),
+                SessionExerciseBlock(exercise: cableRow, prescription: dayBPrescribed[1], sets: sets(100, [11, 10, 10, 9], rir: 1.0)),
+                SessionExerciseBlock(exercise: ohp, prescription: dayBPrescribed[2], sets: sets(35, [12, 11, 10])),
+                SessionExerciseBlock(exercise: legExt, prescription: dayBPrescribed[3], sets: sets(90, [15, 14, 13])),
+                SessionExerciseBlock(exercise: chestFly, prescription: dayBPrescribed[4], sets: sets(85, [15, 15, 14])),
+                SessionExerciseBlock(exercise: hammerCurl, prescription: dayBPrescribed[5], sets: sets(22.5, [13, 12, 11])),
+            ]
+        )
+
+        let olderDayA = WorkoutSession(
+            planDayId: dayA.id,
+            title: "DAY A",
+            startedAt: tenDaysAgo,
+            completedAt: tenDaysAgo.addingTimeInterval(49 * 60),
+            blocks: [
+                SessionExerciseBlock(exercise: squat, prescription: dayAPrescribed[0], sets: sets(135, [8, 8, 7, 7], rir: 2.0)),
+                SessionExerciseBlock(exercise: inclinePress, prescription: dayAPrescribed[1], sets: sets(20, [12, 11, 10, 9])),
+                SessionExerciseBlock(exercise: latPulldown, prescription: dayAPrescribed[2], sets: sets(90, [12, 12, 12, 12])),
+                SessionExerciseBlock(exercise: legCurl, prescription: dayAPrescribed[3], sets: sets(40, [15, 15, 15])),
+                SessionExerciseBlock(exercise: lateralRaise, prescription: dayAPrescribed[4], sets: sets(30, [20, 18, 16, 15])),
+                SessionExerciseBlock(exercise: ropePushdown, prescription: dayAPrescribed[6], sets: sets(15, [14, 12, 10])),
+                SessionExerciseBlock(exercise: dbCurl, prescription: dayAPrescribed[7], sets: sets(10, [14, 10, 8])),
+            ]
+        )
+
+        return (allExercises, [plan], [recentDayA, priorDayB, olderDayA])
+    }
+}

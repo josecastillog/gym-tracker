@@ -1,0 +1,254 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000010000000000000001 /* GymTrackerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* GymTrackerApp.swift */; };
+		A10000020000000000000001 /* GymModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* GymModels.swift */; };
+		A10000030000000000000001 /* GymStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* GymStore.swift */; };
+		A10000040000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* ContentView.swift */; };
+		A10000050000000000000001 /* PlanHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* PlanHomeView.swift */; };
+		A10000060000000000000001 /* ActiveWorkoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* ActiveWorkoutView.swift */; };
+		A10000070000000000000001 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* HistoryView.swift */; };
+		A10000080000000000000001 /* PlanImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* PlanImportSheet.swift */; };
+		A10000090000000000000001 /* ExerciseProgressSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000090000000000000001 /* ExerciseProgressSheet.swift */; };
+		A10000100000000000000001 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* AppTheme.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A20000000000000000000001 /* GymTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GymTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000010000000000000001 /* GymTrackerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymTrackerApp.swift; sourceTree = "<group>"; };
+		A20000020000000000000001 /* GymModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymModels.swift; sourceTree = "<group>"; };
+		A20000030000000000000001 /* GymStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymStore.swift; sourceTree = "<group>"; };
+		A20000040000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A20000050000000000000001 /* PlanHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanHomeView.swift; sourceTree = "<group>"; };
+		A20000060000000000000001 /* ActiveWorkoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveWorkoutView.swift; sourceTree = "<group>"; };
+		A20000070000000000000001 /* HistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+		A20000080000000000000001 /* PlanImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanImportSheet.swift; sourceTree = "<group>"; };
+		A20000090000000000000001 /* ExerciseProgressSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseProgressSheet.swift; sourceTree = "<group>"; };
+		A20000100000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000110000000000000001 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A40000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				A40000020000000000000001 /* GymTracker */,
+				A40000030000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A40000020000000000000001 /* GymTracker */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000001 /* GymTrackerApp.swift */,
+				A20000100000000000000001 /* Info.plist */,
+				A40000040000000000000001 /* Models */,
+				A40000060000000000000001 /* Theme */,
+				A40000050000000000000001 /* Views */,
+			);
+			path = GymTracker;
+			sourceTree = "<group>";
+		};
+		A40000030000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A20000000000000000000001 /* GymTracker.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A40000040000000000000001 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				A20000020000000000000001 /* GymModels.swift */,
+				A20000030000000000000001 /* GymStore.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		A40000050000000000000001 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				A20000040000000000000001 /* ContentView.swift */,
+				A20000050000000000000001 /* PlanHomeView.swift */,
+				A20000060000000000000001 /* ActiveWorkoutView.swift */,
+				A20000070000000000000001 /* HistoryView.swift */,
+				A20000080000000000000001 /* PlanImportSheet.swift */,
+				A20000090000000000000001 /* ExerciseProgressSheet.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		A40000060000000000000001 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				A20000110000000000000001 /* AppTheme.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A50000010000000000000001 /* GymTracker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A70000020000000000000001 /* Build configuration list for PBXNativeTarget "GymTracker" */;
+			buildPhases = (
+				A50000020000000000000001 /* Sources */,
+				A30000010000000000000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GymTracker;
+			productName = GymTracker;
+			productReference = A20000000000000000000001 /* GymTracker.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A50000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = A70000010000000000000001 /* Build configuration list for PBXProject "GymTracker" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A40000010000000000000001;
+			productRefGroup = A40000030000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A50000010000000000000001 /* GymTracker */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A50000020000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000010000000000000001 /* GymTrackerApp.swift in Sources */,
+				A10000020000000000000001 /* GymModels.swift in Sources */,
+				A10000030000000000000001 /* GymStore.swift in Sources */,
+				A10000040000000000000001 /* ContentView.swift in Sources */,
+				A10000050000000000000001 /* PlanHomeView.swift in Sources */,
+				A10000060000000000000001 /* ActiveWorkoutView.swift in Sources */,
+				A10000070000000000000001 /* HistoryView.swift in Sources */,
+				A10000080000000000000001 /* PlanImportSheet.swift in Sources */,
+				A10000090000000000000001 /* ExerciseProgressSheet.swift in Sources */,
+				A10000100000000000000001 /* AppTheme.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A80000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A80000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		A80000030000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 24H428V334;
+				INFOPLIST_FILE = GymTracker/Info.plist;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.BonsaiGymTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A80000040000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 24H428V334;
+				INFOPLIST_FILE = GymTracker/Info.plist;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.personal.BonsaiGymTracker;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A70000010000000000000001 /* Build configuration list for PBXProject "GymTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A80000010000000000000001 /* Debug */,
+				A80000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A70000020000000000000001 /* Build configuration list for PBXNativeTarget "GymTracker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A80000030000000000000001 /* Debug */,
+				A80000040000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A50000000000000000000001 /* Project object */;
+}

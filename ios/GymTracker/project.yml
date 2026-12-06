@@ -1,0 +1,17 @@
+name: GymTracker
+options:
+  bundleIdPrefix: com.personal
+  deploymentTarget:
+    iOS: "18.0"
+targets:
+  GymTracker:
+    type: application
+    platform: iOS
+    sources:
+      - path: GymTracker
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.GymTracker
+        SWIFT_VERSION: "6.0"
+        INFOPLIST_FILE: GymTracker/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
