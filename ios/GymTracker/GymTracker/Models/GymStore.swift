@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 
 @MainActor
@@ -11,14 +12,22 @@ final class GymStore {
 
     // Backend sync state
     var pendingSyncSessionIds: Set<UUID>
+    var pendingDeleteSessionIds: Set<UUID>
     var lastSyncedAt: Date?
     var isSyncing = false
+    var isOnline = true
     var lastSyncError: String?
     var connectedDisplayName: String?
     private var hasSyncedWithServer: Bool
+    private let pathMonitor = NWPathMonitor()
+    private let pathMonitorQueue = DispatchQueue(label: "plainsets.network.monitor")
 
     var isBackendConfigured: Bool {
         BackendConfigStore.isConfigured
+    }
+
+    var pendingChangeCount: Int {
+        pendingSyncSessionIds.count + pendingDeleteSessionIds.count
     }
 
     init() {
@@ -28,6 +37,7 @@ final class GymStore {
             self.sessions = cached.sessions
             self.activeSession = cached.activeSession
             self.pendingSyncSessionIds = cached.pendingSyncSessionIds
+            self.pendingDeleteSessionIds = cached.pendingDeleteSessionIds
             self.lastSyncedAt = cached.lastSyncedAt
             self.hasSyncedWithServer = cached.hasSyncedWithServer
         } else {
@@ -37,9 +47,26 @@ final class GymStore {
             self.sessions = seeded.sessions
             self.activeSession = nil
             self.pendingSyncSessionIds = []
+            self.pendingDeleteSessionIds = []
             self.lastSyncedAt = nil
             self.hasSyncedWithServer = false
         }
+        startNetworkMonitor()
+    }
+
+    private func startNetworkMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let reachable = path.status == .satisfied
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let wasOffline = !self.isOnline
+                self.isOnline = reachable
+                if reachable && self.isBackendConfigured && (wasOffline || self.pendingChangeCount > 0) {
+                    await self.syncPendingSessions()
+                }
+            }
+        }
+        pathMonitor.start(queue: pathMonitorQueue)
     }
 
     var activePlan: WorkoutPlan? {
@@ -63,6 +90,7 @@ final class GymStore {
                 sessions: sessions,
                 activeSession: activeSession,
                 pendingSyncSessionIds: pendingSyncSessionIds,
+                pendingDeleteSessionIds: pendingDeleteSessionIds,
                 lastSyncedAt: lastSyncedAt,
                 hasSyncedWithServer: hasSyncedWithServer
             )
@@ -108,7 +136,8 @@ final class GymStore {
                 connectedDisplayName = me.displayName
             }
 
-            // 1. Push any offline-queued sessions first (idempotent by UUID)
+            // 1. Push any offline-queued deletes & sessions first (idempotent by UUID)
+            try await flushPendingDeletes(using: client)
             try await flushPendingSessions(using: client)
 
             // 2. Pull authoritative plan, exercises, and recent sessions
@@ -140,9 +169,11 @@ final class GymStore {
                 plans = []
             }
 
-            let mappedRemote = remoteSessions.map {
-                $0.toDomain(exercisesById: exercisesById, prescriptionsById: prescriptionsById)
-            }
+            let mappedRemote = remoteSessions
+                .filter { !pendingDeleteSessionIds.contains($0.id) }
+                .map {
+                    $0.toDomain(exercisesById: exercisesById, prescriptionsById: prescriptionsById)
+                }
             let remoteIds = Set(mappedRemote.map(\.id))
 
             // Keep any still-pending local sessions so offline workouts are never lost
@@ -160,14 +191,23 @@ final class GymStore {
     }
 
     func syncPendingSessions() async {
-        guard let client = makeClient(), !pendingSyncSessionIds.isEmpty else { return }
+        guard let client = makeClient(), pendingChangeCount > 0 else { return }
         do {
+            try await flushPendingDeletes(using: client)
             try await flushPendingSessions(using: client)
             lastSyncError = nil
             lastSyncedAt = .now
             persistCache()
         } catch {
             lastSyncError = error.localizedDescription
+        }
+    }
+
+    private func flushPendingDeletes(using client: GymAPIClient) async throws {
+        guard !pendingDeleteSessionIds.isEmpty else { return }
+        for sessionId in Array(pendingDeleteSessionIds) {
+            try await client.deleteSession(sessionId: sessionId)
+            pendingDeleteSessionIds.remove(sessionId)
         }
     }
 
@@ -266,6 +306,154 @@ final class GymStore {
     func discardActiveSession() {
         activeSession = nil
         persistCache()
+    }
+
+    func swapExerciseInActiveSession(blockId: UUID, newExerciseName: String, updatePlanToo: Bool) {
+        let trimmed = newExerciseName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              var session = activeSession,
+              let bIdx = session.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+
+        let oldBlock = session.blocks[bIdx]
+        guard oldBlock.exercise.name.compare(trimmed, options: .caseInsensitive) != .orderedSame else {
+            return
+        }
+
+        let replacement = resolveOrCreateExercise(named: trimmed)
+        let prior = latestCompletedBlock(for: replacement.id)
+        let priorWeight = prior?.completedWorkingSets.first?.weight ?? 0
+        let priorUnit = prior?.completedWorkingSets.first?.unit ?? replacement.defaultUnit
+
+        session.blocks[bIdx].exercise = replacement
+        for sIdx in session.blocks[bIdx].sets.indices where !session.blocks[bIdx].sets[sIdx].isCompleted {
+            session.blocks[bIdx].sets[sIdx].weight = priorWeight
+            session.blocks[bIdx].sets[sIdx].unit = priorUnit
+        }
+
+        if updatePlanToo,
+           let dayId = session.planDayId,
+           let rxId = oldBlock.prescription?.id
+        {
+            session.blocks[bIdx].prescription?.exercise = replacement
+            session.blocks[bIdx].swappedFromExerciseName = nil
+
+            for pIdx in plans.indices {
+                if let dIdx = plans[pIdx].days.firstIndex(where: { $0.id == dayId }),
+                   let eIdx = plans[pIdx].days[dIdx].exercises.firstIndex(where: { $0.id == rxId })
+                {
+                    plans[pIdx].days[dIdx].exercises[eIdx].exercise = replacement
+                }
+            }
+
+            if let client = makeClient() {
+                Task {
+                    do {
+                        let updatedDay = try await client.replacePlanDayExercise(
+                            dayId: dayId,
+                            prescribedId: rxId,
+                            newExerciseName: replacement.name
+                        )
+                        let domainDay = updatedDay.toDomain()
+                        for pIdx in self.plans.indices {
+                            if let dIdx = self.plans[pIdx].days.firstIndex(where: { $0.id == domainDay.id }) {
+                                self.plans[pIdx].days[dIdx] = domainDay
+                            }
+                        }
+                        self.lastSyncError = nil
+                        self.lastSyncedAt = .now
+                        self.persistCache()
+                    } catch {
+                        self.lastSyncError = error.localizedDescription
+                    }
+                }
+            }
+        } else {
+            let originalName = oldBlock.swappedFromExerciseName ?? oldBlock.exercise.name
+            session.blocks[bIdx].swappedFromExerciseName = originalName
+        }
+
+        activeSession = session
+        persistCache()
+    }
+
+    func deleteSession(id sessionId: UUID) {
+        sessions.removeAll { $0.id == sessionId }
+        pendingSyncSessionIds.remove(sessionId)
+        pendingDeleteSessionIds.insert(sessionId)
+        persistCache()
+
+        if isBackendConfigured {
+            Task { await self.syncPendingSessions() }
+        }
+    }
+
+    func updateCompletedSessionSet(
+        sessionId: UUID,
+        blockId: UUID,
+        setId: UUID,
+        weight: Double,
+        reps: Int
+    ) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let bIdx = sessions[sIdx].blocks.firstIndex(where: { $0.id == blockId }),
+              let setIdx = sessions[sIdx].blocks[bIdx].sets.firstIndex(where: { $0.id == setId })
+        else { return }
+
+        sessions[sIdx].blocks[bIdx].sets[setIdx].weight = max(0, weight)
+        sessions[sIdx].blocks[bIdx].sets[setIdx].reps = max(0, reps)
+        sessions[sIdx].blocks[bIdx].sets[setIdx].isCompleted = true
+        pendingSyncSessionIds.insert(sessionId)
+        persistCache()
+
+        if isBackendConfigured {
+            Task { await self.syncPendingSessions() }
+        }
+    }
+
+    func deleteCompletedSessionSet(sessionId: UUID, blockId: UUID, setId: UUID) {
+        guard let sIdx = sessions.firstIndex(where: { $0.id == sessionId }),
+              let bIdx = sessions[sIdx].blocks.firstIndex(where: { $0.id == blockId })
+        else { return }
+
+        sessions[sIdx].blocks[bIdx].sets.removeAll { $0.id == setId }
+        for idx in sessions[sIdx].blocks[bIdx].sets.indices {
+            sessions[sIdx].blocks[bIdx].sets[idx].setNumber = idx + 1
+        }
+        if sessions[sIdx].blocks[bIdx].sets.isEmpty {
+            sessions[sIdx].blocks.remove(at: bIdx)
+        }
+        pendingSyncSessionIds.insert(sessionId)
+        persistCache()
+
+        if isBackendConfigured {
+            Task { await self.syncPendingSessions() }
+        }
+    }
+
+    func deletePlanDay(dayId: UUID) {
+        for pIdx in plans.indices {
+            let before = plans[pIdx].days.count
+            plans[pIdx].days.removeAll { $0.id == dayId }
+            if plans[pIdx].days.count < before {
+                for dIdx in plans[pIdx].days.indices {
+                    plans[pIdx].days[dIdx].dayOrder = dIdx + 1
+                }
+            }
+        }
+        persistCache()
+
+        if let client = makeClient() {
+            Task {
+                do {
+                    try await client.deletePlanDay(dayId: dayId)
+                    self.lastSyncError = nil
+                    self.lastSyncedAt = .now
+                    self.persistCache()
+                } catch {
+                    self.lastSyncError = error.localizedDescription
+                }
+            }
+        }
     }
 
     func addSet(to blockId: UUID) {

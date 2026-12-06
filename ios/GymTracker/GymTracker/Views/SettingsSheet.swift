@@ -42,9 +42,9 @@ struct SettingsSheet: View {
                         }
                     }
 
-                    if !store.pendingSyncSessionIds.isEmpty {
+                    if store.pendingChangeCount > 0 {
                         LabeledContent("Pending offline sync") {
-                            Text("\(store.pendingSyncSessionIds.count) workout\(store.pendingSyncSessionIds.count == 1 ? "" : "s")")
+                            Text("\(store.pendingChangeCount) change\(store.pendingChangeCount == 1 ? "" : "s")")
                                 .foregroundStyle(AppTheme.accent)
                                 .fontWeight(.semibold)
                         }

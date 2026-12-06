@@ -503,6 +503,96 @@ impl GymRepository for InMemoryRepo {
         Ok(new_day)
     }
 
+    async fn replace_plan_day_exercise(
+        &self,
+        user_id: Uuid,
+        plan_day_id: Uuid,
+        prescribed_id: Uuid,
+        new_exercise_name: &str,
+    ) -> AppResult<PlanDay> {
+        let trimmed = new_exercise_name.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::BadRequest(
+                "Exercise name cannot be empty".to_string(),
+            ));
+        }
+        let mut state = self.state.write().unwrap();
+        let resolved = Self::resolve_or_create_inner(&mut state, user_id, trimmed);
+
+        for plan in &mut state.plans {
+            if plan.user_id != user_id {
+                continue;
+            }
+            if let Some(day) = plan.days.iter_mut().find(|d| d.id == plan_day_id) {
+                let Some(rx) = day.exercises.iter_mut().find(|e| e.id == prescribed_id) else {
+                    return Err(AppError::NotFound(format!(
+                        "Prescribed exercise {prescribed_id} not found"
+                    )));
+                };
+                rx.exercise = resolved;
+                return Ok(day.clone());
+            }
+        }
+        Err(AppError::NotFound(format!(
+            "Plan day {plan_day_id} not found"
+        )))
+    }
+
+    async fn delete_plan_day(&self, user_id: Uuid, plan_day_id: Uuid) -> AppResult<bool> {
+        let mut state = self.state.write().unwrap();
+        for plan in &mut state.plans {
+            if plan.user_id != user_id {
+                continue;
+            }
+            let before = plan.days.len();
+            plan.days.retain(|d| d.id != plan_day_id);
+            if plan.days.len() < before {
+                for (idx, d) in plan.days.iter_mut().enumerate() {
+                    d.day_order = (idx + 1) as i32;
+                }
+                for session in state.sessions.values_mut() {
+                    if session.user_id == user_id && session.plan_day_id == Some(plan_day_id) {
+                        session.plan_day_id = None;
+                    }
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn delete_plan_day_by_name(&self, user_id: Uuid, day_name: &str) -> AppResult<bool> {
+        let trimmed = day_name.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let mut state = self.state.write().unwrap();
+        let Some(plan) = state
+            .plans
+            .iter_mut()
+            .find(|p| p.user_id == user_id && p.is_active)
+        else {
+            return Ok(false);
+        };
+        let Some(pos) = plan
+            .days
+            .iter()
+            .position(|d| d.name.eq_ignore_ascii_case(trimmed))
+        else {
+            return Ok(false);
+        };
+        let removed_id = plan.days.remove(pos).id;
+        for (idx, d) in plan.days.iter_mut().enumerate() {
+            d.day_order = (idx + 1) as i32;
+        }
+        for session in state.sessions.values_mut() {
+            if session.user_id == user_id && session.plan_day_id == Some(removed_id) {
+                session.plan_day_id = None;
+            }
+        }
+        Ok(true)
+    }
+
     async fn list_exercises(&self, user_id: Uuid) -> AppResult<Vec<Exercise>> {
         let state = self.state.read().unwrap();
         let mut list: Vec<Exercise> = state
@@ -610,5 +700,16 @@ impl GymRepository for InMemoryRepo {
             exercise_id_map,
             synced_set_count,
         })
+    }
+
+    async fn delete_session(&self, user_id: Uuid, session_id: Uuid) -> AppResult<bool> {
+        let mut state = self.state.write().unwrap();
+        if let Some(existing) = state.sessions.get(&session_id)
+            && existing.user_id == user_id
+        {
+            state.sessions.remove(&session_id);
+            return Ok(true);
+        }
+        Ok(false)
     }
 }

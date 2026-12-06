@@ -143,17 +143,20 @@ struct SessionExerciseBlock: Identifiable, Hashable, Codable, Sendable {
     var exercise: Exercise
     var prescription: PrescribedExercise?
     var sets: [LoggedSet]
+    var swappedFromExerciseName: String?
 
     init(
         id: UUID = UUID(),
         exercise: Exercise,
         prescription: PrescribedExercise? = nil,
-        sets: [LoggedSet]
+        sets: [LoggedSet],
+        swappedFromExerciseName: String? = nil
     ) {
         self.id = id
         self.exercise = exercise
         self.prescription = prescription
         self.sets = sets
+        self.swappedFromExerciseName = swappedFromExerciseName
     }
 
     var completedWorkingSets: [LoggedSet] {

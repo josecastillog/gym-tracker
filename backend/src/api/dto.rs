@@ -74,6 +74,12 @@ impl AddPlanDayExerciseRequest {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacePlanDayExerciseRequest {
+    pub exercise_name: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDayResponse {

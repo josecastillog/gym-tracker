@@ -8,7 +8,7 @@ struct PlanHomeView: View {
     @State private var showingSettings = false
 
     private var needsAttentionBadge: Bool {
-        !store.isBackendConfigured || !store.pendingSyncSessionIds.isEmpty || store.lastSyncError != nil
+        !store.isBackendConfigured || store.pendingChangeCount > 0 || store.lastSyncError != nil
     }
 
     private var readyToProgressCount: Int {
@@ -39,6 +39,19 @@ struct PlanHomeView: View {
                                     .foregroundStyle(.tertiary)
                                 Text("\(readyToProgressCount) ready ↑")
                                     .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(AppTheme.accent)
+                            }
+                            Spacer(minLength: 4)
+                            if store.isSyncing {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else if !store.isOnline {
+                                Label("Offline", systemImage: "wifi.slash")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            } else if store.pendingChangeCount > 0 {
+                                Label("\(store.pendingChangeCount) pending", systemImage: "icloud.and.arrow.up")
+                                    .font(.caption2.weight(.semibold))
                                     .foregroundStyle(AppTheme.accent)
                             }
                         }
@@ -221,11 +234,13 @@ struct HeroDayCard: View {
 }
 
 struct PlanDayDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(GymStore.self) private var store
     let day: PlanDay
     let onStart: () -> Void
 
     @State private var showingAddExercise = false
+    @State private var showingDeleteConfirm = false
     @State private var selectedExerciseForProgress: Exercise?
 
     private var currentDay: PlanDay {
@@ -305,13 +320,30 @@ struct PlanDayDetailView: View {
         .background(AppTheme.canvas)
         .navigationTitle(currentDay.name)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     showingAddExercise = true
                 } label: {
                     Image(systemName: "plus")
                 }
+
+                Menu {
+                    Button("Delete \(currentDay.name)", systemImage: "trash", role: .destructive) {
+                        showingDeleteConfirm = true
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
             }
+        }
+        .confirmationDialog("Delete \(currentDay.name)?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
+            Button("Delete \(currentDay.name)", role: .destructive) {
+                store.deletePlanDay(dayId: currentDay.id)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes this split day from your active plan. Your logged workout history is kept.")
         }
         .sheet(isPresented: $showingAddExercise) {
             FreeformExerciseSheet { name, sets, repMin, repMax in

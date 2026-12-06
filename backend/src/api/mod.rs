@@ -7,7 +7,7 @@ use axum::{
     Router,
     http::{HeaderName, header::AUTHORIZATION},
     middleware,
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -51,13 +51,19 @@ pub fn build_router(
         .route("/me", get(routes::get_me))
         .route("/plan", get(routes::get_active_plan))
         .route("/plans/import", post(routes::import_plan))
+        .route("/plans/days/{day_id}", delete(routes::delete_plan_day))
         .route(
             "/plans/days/{day_id}/exercises",
             post(routes::add_exercise_to_day),
         )
+        .route(
+            "/plans/days/{day_id}/exercises/{prescribed_id}",
+            patch(routes::replace_exercise_in_day),
+        )
         .route("/exercises", get(routes::list_exercises))
         .route("/sessions", get(routes::list_sessions))
         .route("/sessions/sync", post(routes::sync_sessions))
+        .route("/sessions/{session_id}", delete(routes::delete_session))
         .route(
             "/tokens",
             get(routes::list_tokens).post(routes::create_token),

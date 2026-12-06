@@ -12,7 +12,8 @@ use crate::{
     api::dto::{
         ActivePlanResponse, AddPlanDayExerciseRequest, CreateTokenRequest, CreateTokenResponse,
         ExercisesResponse, HealthResponse, ImportPlanRequest, ListSessionsQuery,
-        ListTokensResponse, MeResponse, PlanDayResponse, SessionsResponse, SyncSessionsRequest,
+        ListTokensResponse, MeResponse, PlanDayResponse, ReplacePlanDayExerciseRequest,
+        SessionsResponse, SyncSessionsRequest,
     },
     auth::{AuthContext, SCOPE_API, SCOPE_MCP, generate_token, hash_token},
     domain::{models::SyncSessionsResult, plan_parser::parse_plan_text},
@@ -97,6 +98,31 @@ pub async fn add_exercise_to_day(
     Ok(Json(PlanDayResponse { day }))
 }
 
+pub async fn replace_exercise_in_day(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path((day_id, prescribed_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<ReplacePlanDayExerciseRequest>,
+) -> AppResult<Json<PlanDayResponse>> {
+    let day = state
+        .repo
+        .replace_plan_day_exercise(auth.user_id, day_id, prescribed_id, &payload.exercise_name)
+        .await?;
+    Ok(Json(PlanDayResponse { day }))
+}
+
+pub async fn delete_plan_day(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(day_id): Path<Uuid>,
+) -> AppResult<StatusCode> {
+    let deleted = state.repo.delete_plan_day(auth.user_id, day_id).await?;
+    if !deleted {
+        return Err(AppError::NotFound(format!("Plan day {day_id} not found")));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn list_exercises(
     State(state): State<AppState>,
     auth: AuthContext,
@@ -126,6 +152,20 @@ pub async fn sync_sessions(
     let sessions = payload.into_domain().map_err(AppError::BadRequest)?;
     let result = state.repo.sync_sessions(auth.user_id, sessions).await?;
     Ok(Json(result))
+}
+
+pub async fn delete_session(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Path(session_id): Path<Uuid>,
+) -> AppResult<StatusCode> {
+    let deleted = state.repo.delete_session(auth.user_id, session_id).await?;
+    if !deleted {
+        return Err(AppError::NotFound(format!(
+            "Workout session {session_id} not found"
+        )));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn list_tokens(

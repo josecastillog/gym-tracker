@@ -10,16 +10,16 @@ Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and
 
 ---
 
-## P1 · Core Gym UX & Missing CRUD *(Queued Next)*
+## P1 · Core Gym UX & Missing CRUD *(Completed)*
 
 | Status | Area | Item | Details | Primary Files |
 |---|---|---|---|---|
-| [ ] | MCP / API | **Add `delete_plan_day` and `delete_session`** | Add REST `DELETE /api/v1/plans/days/{day_id}` & `DELETE /api/v1/sessions/{session_id}` plus matching MCP tools so Gemini and iOS can remove split days or accidental sessions cleanly without rewriting the whole split. | `backend/src/mcp/server.rs`, `backend/src/api/routes.rs`, `backend/src/repo/` |
-| [ ] | iOS | **Edit & delete past workouts and plan days** | Allow fixing set weights/reps after finishing a session in History, deleting accidental sessions (with offline delete queue), and deleting/reordering split days. | `ios/GymTracker/GymTracker/Views/HistoryView.swift`, `ios/GymTracker/GymTracker/Views/PlanHomeView.swift` |
-| [ ] | iOS | **In-workout "Swap Exercise" flow** | Replace a busy machine in-place on an active exercise card (sets `exercise_id` to the substitute while preserving `plan_day_exercise_id` so progress bars stay accurate and progression histories stay cleanly separated), with a **"Just today"** vs **"Update plan too"** toggle. | `ios/GymTracker/GymTracker/Views/ActiveWorkoutView.swift`, `ios/GymTracker/GymTracker/Models/GymStore.swift` |
-| [ ] | iOS | **Built-in rest timer** | Compact 1-tap countdown between sets during an active workout with haptic feedback when time is up. | `ios/GymTracker/GymTracker/Views/ActiveWorkoutView.swift` |
-| [ ] | iOS | **Auto-sync on network reconnect** | Add `NWPathMonitor` alongside existing `scenePhase` foreground sync so workouts logged in a low-signal gym flush automatically as soon as connectivity returns. | `ios/GymTracker/GymTracker/Models/GymStore.swift`, `ios/GymTracker/GymTracker/GymTrackerApp.swift` |
-| [ ] | iOS | **App Icon, Launch Screen & Sync status polish** | Custom app icon, clean launch screen, and clear synced/offline/waking-server indicator. | `ios/GymTracker/GymTracker/` |
+| [x] | MCP / API | **Add `delete_plan_day`, `delete_session`, and exercise swap** | Added REST `DELETE /api/v1/plans/days/{day_id}`, `PATCH /api/v1/plans/days/{day_id}/exercises/{prescribed_id}`, `DELETE /api/v1/sessions/{session_id}` plus MCP `delete_plan_day` and `delete_session` tools. | `backend/src/mcp/server.rs`, `backend/src/api/routes.rs`, `backend/src/repo/` |
+| [x] | iOS | **Edit & delete past workouts and plan days** | Added inline set editing (weight/reps + delete set) and workout deletion in History (with offline delete queue) plus split day deletion in Plan day details. | `ios/GymTracker/GymTracker/Views/HistoryView.swift`, `ios/GymTracker/GymTracker/Views/PlanHomeView.swift` |
+| [x] | iOS | **In-workout "Swap Exercise" flow** | Replace a busy machine in-place on an active exercise card (sets `exercise_id` to the substitute while preserving `plan_day_exercise_id` and swap notes), with **"Just today"** vs **"Update plan permanently"** toggle. | `ios/GymTracker/GymTracker/Views/ActiveWorkoutView.swift`, `ios/GymTracker/GymTracker/Models/GymStore.swift` |
+| [x] | iOS | **Built-in rest timer** | Compact 1-tap `60s / 90s / 2m / 3m` countdown (`-15s` / `+30s` / cancel) with haptic notification in `LiveWorkoutSummaryCard`. | `ios/GymTracker/GymTracker/Views/ActiveWorkoutView.swift` |
+| [x] | iOS | **Auto-sync on network reconnect** | Added `NWPathMonitor` alongside `scenePhase` foreground sync so offline edits, sessions, and deletes flush automatically when connectivity returns. | `ios/GymTracker/GymTracker/Models/GymStore.swift`, `ios/GymTracker/GymTracker/GymTrackerApp.swift` |
+| [x] | iOS | **App Icon & Sync status polish** | Added custom Signal Orange barbell `AppIcon` (`1024×1024`) and inline syncing/offline/pending status indicator on the Plan tab. | `ios/GymTracker/GymTracker/Assets.xcassets/`, `ios/GymTracker/GymTracker/Views/PlanHomeView.swift` |
 | [ ] | Data | **Adjust baseline workout dates** *(optional)* | Imported baseline DAY A & DAY B sessions used placeholder dates (`Dec 3` & `Dec 5, 2026`); adjust if exact historical dates are desired. | Azure Postgres (`workout_sessions`) |
 
 ---

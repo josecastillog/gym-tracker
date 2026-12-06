@@ -79,6 +79,27 @@ struct GymAPIClient: Sendable {
         return response.day
     }
 
+    func replacePlanDayExercise(
+        dayId: UUID,
+        prescribedId: UUID,
+        newExerciseName: String
+    ) async throws -> PlanDayDTO {
+        let body = ReplacePlanDayExerciseRequestDTO(exerciseName: newExerciseName)
+        let response: PlanDayResponseDTO = try await request(
+            path: "/api/v1/plans/days/\(dayId.uuidString.lowercased())/exercises/\(prescribedId.uuidString.lowercased())",
+            method: "PATCH",
+            body: body
+        )
+        return response.day
+    }
+
+    func deletePlanDay(dayId: UUID) async throws {
+        try await sendNoContent(
+            path: "/api/v1/plans/days/\(dayId.uuidString.lowercased())",
+            method: "DELETE"
+        )
+    }
+
     func fetchExercises() async throws -> [ExerciseDTO] {
         let response: ExercisesResponseDTO = try await request(path: "/api/v1/exercises", method: "GET")
         return response.exercises
@@ -98,6 +119,13 @@ struct GymAPIClient: Sendable {
             path: "/api/v1/sessions/sync",
             method: "POST",
             body: body
+        )
+    }
+
+    func deleteSession(sessionId: UUID) async throws {
+        try await sendNoContent(
+            path: "/api/v1/sessions/\(sessionId.uuidString.lowercased())",
+            method: "DELETE"
         )
     }
 
@@ -131,7 +159,7 @@ struct GymAPIClient: Sendable {
 
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = method
-        urlRequest.timeoutInterval = 25
+        urlRequest.timeoutInterval = 35
         urlRequest.setValue("Bearer \(apiToken)", forHTTPHeaderField: "Authorization")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bodyData {
@@ -161,6 +189,47 @@ struct GymAPIClient: Sendable {
             } catch {
                 throw GymAPIError.decodingError(error.localizedDescription)
             }
+        case 401:
+            throw GymAPIError.unauthorized
+        case 403:
+            throw GymAPIError.forbidden
+        default:
+            let message = (try? JSONDecoder().decode(APIErrorEnvelopeDTO.self, from: data).error.message)
+                ?? HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
+            throw GymAPIError.serverError(statusCode: httpResponse.statusCode, message: message)
+        }
+    }
+
+    private func sendNoContent(path: String, method: String) async throws {
+        let cleanBase = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(cleanBase)\(path)") else {
+            throw GymAPIError.invalidURL
+        }
+
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = method
+        urlRequest.timeoutInterval = 35
+        urlRequest.setValue("Bearer \(apiToken)", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let data: Data
+        let httpResponse: HTTPURLResponse
+        do {
+            let (rawData, response) = try await URLSession.shared.data(for: urlRequest)
+            guard let cast = response as? HTTPURLResponse else {
+                throw GymAPIError.network("Unexpected non-HTTP response.")
+            }
+            data = rawData
+            httpResponse = cast
+        } catch let error as GymAPIError {
+            throw error
+        } catch {
+            throw GymAPIError.network(error.localizedDescription)
+        }
+
+        switch httpResponse.statusCode {
+        case 200 ..< 300, 404:
+            return
         case 401:
             throw GymAPIError.unauthorized
         case 403:
@@ -424,6 +493,10 @@ struct AddPlanDayExerciseRequestDTO: Encodable, Sendable {
     let notes: String?
 }
 
+struct ReplacePlanDayExerciseRequestDTO: Encodable, Sendable {
+    let exerciseName: String
+}
+
 struct SyncSetDTO: Encodable, Sendable {
     let id: UUID
     let exerciseId: UUID?
@@ -463,6 +536,7 @@ struct SyncSessionDTO: Encodable, Sendable {
         let timestamp = session.completedAt ?? session.startedAt
         var flatSets: [SyncSetDTO] = []
         for block in session.blocks {
+            let swapNote = block.swappedFromExerciseName.map { "Swapped from \($0)" }
             let setsToSync = block.sets.filter(\.isCompleted)
             for set in setsToSync {
                 flatSets.append(
@@ -477,7 +551,7 @@ struct SyncSessionDTO: Encodable, Sendable {
                         reps: set.reps,
                         rir: set.rir,
                         isWarmup: set.isWarmup,
-                        notes: nil,
+                        notes: swapNote,
                         loggedAt: timestamp
                     )
                 )

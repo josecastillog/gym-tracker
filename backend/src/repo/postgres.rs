@@ -906,6 +906,136 @@ impl GymRepository for PostgresRepo {
         Ok(day)
     }
 
+    async fn replace_plan_day_exercise(
+        &self,
+        user_id: Uuid,
+        plan_day_id: Uuid,
+        prescribed_id: Uuid,
+        new_exercise_name: &str,
+    ) -> AppResult<PlanDay> {
+        let trimmed = new_exercise_name.trim();
+        if trimmed.is_empty() {
+            return Err(AppError::BadRequest(
+                "Exercise name cannot be empty".to_string(),
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let owns_day: Option<Uuid> = sqlx::query_scalar(
+            r#"
+            select pd.id
+            from public.plan_days pd
+            join public.workout_plans wp on wp.id = pd.plan_id
+            where pd.id = $1 and wp.user_id = $2
+            "#,
+        )
+        .bind(plan_day_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if owns_day.is_none() {
+            return Err(AppError::NotFound(format!(
+                "Plan day {plan_day_id} not found"
+            )));
+        }
+
+        let resolved = Self::resolve_or_create_exercise_tx(&mut tx, user_id, trimmed).await?;
+        let result = sqlx::query(
+            r#"
+            update public.plan_day_exercises
+            set exercise_id = $1
+            where id = $2 and plan_day_id = $3
+            "#,
+        )
+        .bind(resolved.id)
+        .bind(prescribed_id)
+        .bind(plan_day_id)
+        .execute(&mut *tx)
+        .await?;
+
+        if result.rows_affected() == 0 {
+            return Err(AppError::NotFound(format!(
+                "Prescribed exercise {prescribed_id} not found"
+            )));
+        }
+
+        let day = Self::load_single_day_tx(&mut tx, plan_day_id).await?;
+        tx.commit().await?;
+        Ok(day)
+    }
+
+    async fn delete_plan_day(&self, user_id: Uuid, plan_day_id: Uuid) -> AppResult<bool> {
+        let mut tx = self.pool.begin().await?;
+        let plan_id: Option<Uuid> = sqlx::query_scalar(
+            r#"
+            delete from public.plan_days pd
+            using public.workout_plans wp
+            where pd.plan_id = wp.id
+              and pd.id = $1
+              and wp.user_id = $2
+            returning pd.plan_id
+            "#,
+        )
+        .bind(plan_day_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some(plan_id) = plan_id else {
+            return Ok(false);
+        };
+
+        // Re-normalize day_order cleanly (1..N)
+        sqlx::query(
+            r#"
+            with ordered as (
+              select id, row_number() over (order by day_order asc, id asc) as rn
+              from public.plan_days
+              where plan_id = $1
+            )
+            update public.plan_days pd
+            set day_order = ordered.rn
+            from ordered
+            where pd.id = ordered.id
+            "#,
+        )
+        .bind(plan_id)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    async fn delete_plan_day_by_name(&self, user_id: Uuid, day_name: &str) -> AppResult<bool> {
+        let trimmed = day_name.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+
+        let day_id: Option<Uuid> = sqlx::query_scalar(
+            r#"
+            select pd.id
+            from public.plan_days pd
+            join public.workout_plans wp on wp.id = pd.plan_id
+            where wp.user_id = $1
+              and wp.is_active = true
+              and lower(pd.name) = lower($2)
+            limit 1
+            "#,
+        )
+        .bind(user_id)
+        .bind(trimmed)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(day_id) = day_id else {
+            return Ok(false);
+        };
+        self.delete_plan_day(user_id, day_id).await
+    }
+
     async fn list_exercises(&self, user_id: Uuid) -> AppResult<Vec<Exercise>> {
         let rows = sqlx::query(
             r#"
@@ -1178,6 +1308,21 @@ impl GymRepository for PostgresRepo {
             exercise_id_map,
             synced_set_count,
         })
+    }
+
+    async fn delete_session(&self, user_id: Uuid, session_id: Uuid) -> AppResult<bool> {
+        let result = sqlx::query(
+            r#"
+            delete from public.workout_sessions
+            where id = $1 and user_id = $2
+            "#,
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 }
 

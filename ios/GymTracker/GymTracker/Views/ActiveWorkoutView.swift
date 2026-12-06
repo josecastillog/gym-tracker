@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ActiveWorkoutView: View {
     @Environment(GymStore.self) private var store
@@ -8,6 +9,7 @@ struct ActiveWorkoutView: View {
     @State private var showingDiscardConfirm = false
     @State private var showingAddExercise = false
     @State private var selectedExerciseForProgress: Exercise?
+    @State private var blockToSwap: SessionExerciseBlock?
 
     var body: some View {
         ScrollView {
@@ -21,6 +23,9 @@ struct ActiveWorkoutView: View {
                         bumpSuggestion: block.prescription.flatMap { store.weightBumpSuggestion(for: $0) },
                         onTapHistory: {
                             selectedExerciseForProgress = block.exercise
+                        },
+                        onTapSwap: {
+                            blockToSwap = block
                         }
                     )
                 }
@@ -82,11 +87,27 @@ struct ActiveWorkoutView: View {
         .sheet(item: $selectedExerciseForProgress) { exercise in
             ExerciseProgressSheet(exercise: exercise)
         }
+        .sheet(item: $blockToSwap) { block in
+            SwapExerciseSheet(
+                currentExerciseName: block.exercise.name,
+                dayName: session.planDayId != nil ? session.title : nil,
+                canUpdatePlan: session.planDayId != nil && block.prescription != nil
+            ) { newName, updatePlanToo in
+                store.swapExerciseInActiveSession(
+                    blockId: block.id,
+                    newExerciseName: newName,
+                    updatePlanToo: updatePlanToo
+                )
+            }
+        }
     }
 }
 
 private struct LiveWorkoutSummaryCard: View {
     let session: WorkoutSession
+
+    @State private var restEndDate: Date?
+    @State private var didAlertRestComplete = false
 
     private var progress: Double {
         guard session.totalPlannedSetCount > 0 else { return 0 }
@@ -121,11 +142,125 @@ private struct LiveWorkoutSummaryCard: View {
 
             ProgressView(value: progress)
                 .tint(AppTheme.accent)
+
+            Divider()
+
+            restTimerRow
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var restTimerRow: some View {
+        if let endDate = restEndDate {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = Int(ceil(endDate.timeIntervalSince(context.date)))
+                let isFinished = remaining <= 0
+                HStack(spacing: 8) {
+                    Image(systemName: isFinished ? "checkmark.circle.fill" : "timer")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.accent)
+
+                    if isFinished {
+                        Text("Rest complete")
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .foregroundStyle(AppTheme.accent)
+                    } else {
+                        Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+                            .font(.system(.subheadline, design: .rounded, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                    }
+
+                    Spacer()
+
+                    if !isFinished {
+                        restAdjustButton("-15s") {
+                            adjustRest(by: -15)
+                        }
+                        restAdjustButton("+30s") {
+                            adjustRest(by: 30)
+                        }
+                    }
+
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            restEndDate = nil
+                            didAlertRestComplete = false
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 26, height: 26)
+                            .background(AppTheme.surfaceElevated, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .onChange(of: isFinished) { _, done in
+                    if done && !didAlertRestComplete {
+                        didAlertRestComplete = true
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                Label("Rest", systemImage: "timer")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                restPresetButton("60s", seconds: 60)
+                restPresetButton("90s", seconds: 90)
+                restPresetButton("2m", seconds: 120)
+                restPresetButton("3m", seconds: 180)
+            }
+        }
+    }
+
+    private func restPresetButton(_ title: String, seconds: Int) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) {
+                didAlertRestComplete = false
+                restEndDate = Date().addingTimeInterval(TimeInterval(seconds))
+            }
+        } label: {
+            Text(title)
+                .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(AppTheme.surfaceElevated, in: Capsule())
+                .foregroundStyle(.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func restAdjustButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(.caption2, design: .rounded, weight: .semibold).monospacedDigit())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(AppTheme.surfaceElevated, in: Capsule())
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func adjustRest(by delta: TimeInterval) {
+        guard let current = restEndDate else { return }
+        let updated = current.addingTimeInterval(delta)
+        if updated <= .now {
+            restEndDate = nil
+            didAlertRestComplete = false
+        } else {
+            restEndDate = updated
+            didAlertRestComplete = false
+        }
     }
 }
 
@@ -135,6 +270,7 @@ private struct ExerciseWorkoutCard: View {
     let lastSummary: String?
     let bumpSuggestion: GymStore.WeightBumpSuggestion?
     let onTapHistory: () -> Void
+    let onTapSwap: () -> Void
 
     private var unitLabel: String {
         (block.sets.first?.unit ?? block.exercise.defaultUnit).rawValue.uppercased()
@@ -156,6 +292,12 @@ private struct ExerciseWorkoutCard: View {
                             .foregroundStyle(.primary)
                             .multilineTextAlignment(.leading)
 
+                        if let swappedFrom = block.swappedFromExerciseName {
+                            Text("Swapped from \(swappedFrom)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(AppTheme.accent)
+                        }
+
                         if let lastSummary {
                             Text(lastSummary)
                                 .font(.caption)
@@ -167,13 +309,30 @@ private struct ExerciseWorkoutCard: View {
 
                 Spacer()
 
-                if let rx = block.prescription {
-                    Text(rx.prescriptionText)
-                        .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(AppTheme.surfaceElevated, in: Capsule())
+                HStack(spacing: 6) {
+                    if let rx = block.prescription {
+                        Text(rx.prescriptionText)
+                            .font(.system(.caption, design: .rounded, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(AppTheme.surfaceElevated, in: Capsule())
+                    }
+
+                    Menu {
+                        Button("Swap Exercise", systemImage: "arrow.triangle.2.circlepath") {
+                            onTapSwap()
+                        }
+                        Button("Exercise Progress", systemImage: "chart.line.uptrend.xyaxis") {
+                            onTapHistory()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 24)
+                            .contentShape(Rectangle())
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -501,6 +660,107 @@ private struct FinishWorkoutSheet: View {
                     }
                     .fontWeight(.semibold)
                     .foregroundStyle(AppTheme.accent)
+                }
+            }
+        }
+    }
+}
+
+private struct SwapExerciseSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(GymStore.self) private var store
+
+    let currentExerciseName: String
+    let dayName: String?
+    let canUpdatePlan: Bool
+    let onSwap: (String, Bool) -> Void
+
+    @State private var query = ""
+    @State private var updatePlanToo = false
+
+    private var filteredExercises: [Exercise] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return store.exercises
+            .filter { $0.name.compare(currentExerciseName, options: .caseInsensitive) != .orderedSame }
+            .filter { trimmed.isEmpty || $0.name.localizedCaseInsensitiveContains(trimmed) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSubmitCustom: Bool {
+        !trimmedQuery.isEmpty
+            && trimmedQuery.compare(currentExerciseName, options: .caseInsensitive) != .orderedSame
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Search or type new exercise", text: $query)
+                        .autocorrectionDisabled()
+
+                    if canUpdatePlan {
+                        Toggle(isOn: $updatePlanToo) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Update \(dayName ?? "plan") permanently")
+                                    .font(.subheadline)
+                                Text("Off = swap for today's workout only")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tint(AppTheme.accent)
+                    }
+                } header: {
+                    Text("Replacing \(currentExerciseName)")
+                }
+
+                if canSubmitCustom && !filteredExercises.contains(where: { $0.name.compare(trimmedQuery, options: .caseInsensitive) == .orderedSame }) {
+                    Section {
+                        Button {
+                            onSwap(trimmedQuery, updatePlanToo)
+                            dismiss()
+                        } label: {
+                            Label("Use \"\(trimmedQuery)\"", systemImage: "plus.circle.fill")
+                                .foregroundStyle(AppTheme.accent)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                }
+
+                Section("Your Exercises") {
+                    ForEach(filteredExercises) { exercise in
+                        Button {
+                            onSwap(exercise.name, updatePlanToo)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(exercise.name)
+                                        .foregroundStyle(.primary)
+                                    if let summary = store.lastSessionSummary(for: exercise.id) {
+                                        Text(summary)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Swap Exercise")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
             }
         }

@@ -330,7 +330,7 @@ async fn mcp_stateless_endpoint_enforces_scope_and_executes_tools() {
     );
     let body: Value = serde_json::from_slice(&bytes).unwrap();
     let tools = body["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 8);
 
     // Call list_plan tool statelessly
     let call_plan = json!({
@@ -682,4 +682,158 @@ async fn mcp_oauth21_discovery_dcr_pkce_and_refresh_flow() {
         .await
         .unwrap();
     assert_eq!(reused_refresh.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn rest_and_mcp_delete_and_swap_crud_flow() {
+    let (app, ios_token, mcp_token) = setup_test_app().await;
+
+    // Import a 2-day plan
+    let plan_text = "Split\n\nDAY A\nBarbell Squat (4x6-10)\n\nDAY B\nLeg Press (3x10-15)";
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/plans/import")
+                .header(header::AUTHORIZATION, format!("Bearer {ios_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "text": plan_text }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let plan_body = read_json(res).await;
+    let day_b_id = plan_body["plan"]["days"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let leg_press_rx_id = plan_body["plan"]["days"][1]["exercises"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Swap Leg Press -> Hack Squat Machine on DAY B via PATCH
+    let swap_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri(format!(
+                    "/api/v1/plans/days/{day_b_id}/exercises/{leg_press_rx_id}"
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {ios_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "exerciseName": "Hack Squat Machine" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(swap_res.status(), StatusCode::OK);
+    let swapped = read_json(swap_res).await;
+    assert_eq!(
+        swapped["day"]["exercises"][0]["exercise"]["name"],
+        "Hack Squat Machine"
+    );
+
+    // Delete DAY B via MCP delete_plan_day tool
+    let call_del_day = json!({
+        "jsonrpc": "2.0",
+        "id": 10,
+        "method": "tools/call",
+        "params": {
+            "name": "delete_plan_day",
+            "arguments": { "day_name": "DAY B" },
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0" },
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    });
+    let mcp_del_day = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::HOST, "localhost:8080")
+                .header(header::AUTHORIZATION, format!("Bearer {mcp_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "tools/call")
+                .header("Mcp-Name", "delete_plan_day")
+                .body(Body::from(call_del_day.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mcp_del_day.status(), StatusCode::OK);
+
+    // Sync a session then delete it via REST DELETE /api/v1/sessions/{id}
+    let session_id = Uuid::new_v4();
+    let sync_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/sessions/sync")
+                .header(header::AUTHORIZATION, format!("Bearer {ios_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "sessions": [{
+                            "id": session_id,
+                            "title": "DAY A",
+                            "startedAt": Utc::now(),
+                            "completedAt": Utc::now(),
+                            "sets": [{
+                                "id": Uuid::new_v4(),
+                                "exerciseName": "Barbell Squat",
+                                "setNumber": 1,
+                                "weight": 225.0,
+                                "unit": "lb",
+                                "reps": 8
+                            }]
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sync_res.status(), StatusCode::OK);
+
+    let del_sess = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/sessions/{session_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {ios_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_sess.status(), StatusCode::NO_CONTENT);
+
+    // Second delete returns 404
+    let del_again = app
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/sessions/{session_id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {ios_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_again.status(), StatusCode::NOT_FOUND);
 }

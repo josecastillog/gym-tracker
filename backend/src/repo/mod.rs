@@ -73,6 +73,15 @@ pub trait GymRepository: Send + Sync {
         exercises: Vec<UpsertPlanDayExerciseInput>,
         focus_subtitle: Option<String>,
     ) -> AppResult<PlanDay>;
+    async fn replace_plan_day_exercise(
+        &self,
+        user_id: Uuid,
+        plan_day_id: Uuid,
+        prescribed_id: Uuid,
+        new_exercise_name: &str,
+    ) -> AppResult<PlanDay>;
+    async fn delete_plan_day(&self, user_id: Uuid, plan_day_id: Uuid) -> AppResult<bool>;
+    async fn delete_plan_day_by_name(&self, user_id: Uuid, day_name: &str) -> AppResult<bool>;
     async fn list_exercises(&self, user_id: Uuid) -> AppResult<Vec<Exercise>>;
     async fn resolve_or_create_exercise(&self, user_id: Uuid, name: &str) -> AppResult<Exercise>;
 
@@ -88,4 +97,5 @@ pub trait GymRepository: Send + Sync {
         user_id: Uuid,
         sessions: Vec<SyncSessionInput>,
     ) -> AppResult<SyncSessionsResult>;
+    async fn delete_session(&self, user_id: Uuid, session_id: Uuid) -> AppResult<bool>;
 }

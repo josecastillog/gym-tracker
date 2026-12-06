@@ -6,8 +6,41 @@ struct GymCacheSnapshot: Codable, Sendable {
     var sessions: [WorkoutSession]
     var activeSession: WorkoutSession?
     var pendingSyncSessionIds: Set<UUID>
+    var pendingDeleteSessionIds: Set<UUID>
     var lastSyncedAt: Date?
     var hasSyncedWithServer: Bool
+
+    init(
+        plans: [WorkoutPlan],
+        exercises: [Exercise],
+        sessions: [WorkoutSession],
+        activeSession: WorkoutSession?,
+        pendingSyncSessionIds: Set<UUID>,
+        pendingDeleteSessionIds: Set<UUID> = [],
+        lastSyncedAt: Date?,
+        hasSyncedWithServer: Bool
+    ) {
+        self.plans = plans
+        self.exercises = exercises
+        self.sessions = sessions
+        self.activeSession = activeSession
+        self.pendingSyncSessionIds = pendingSyncSessionIds
+        self.pendingDeleteSessionIds = pendingDeleteSessionIds
+        self.lastSyncedAt = lastSyncedAt
+        self.hasSyncedWithServer = hasSyncedWithServer
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        plans = try container.decode([WorkoutPlan].self, forKey: .plans)
+        exercises = try container.decode([Exercise].self, forKey: .exercises)
+        sessions = try container.decode([WorkoutSession].self, forKey: .sessions)
+        activeSession = try container.decodeIfPresent(WorkoutSession.self, forKey: .activeSession)
+        pendingSyncSessionIds = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingSyncSessionIds) ?? []
+        pendingDeleteSessionIds = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingDeleteSessionIds) ?? []
+        lastSyncedAt = try container.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        hasSyncedWithServer = try container.decodeIfPresent(Bool.self, forKey: .hasSyncedWithServer) ?? false
+    }
 }
 
 enum LocalCacheStore {

@@ -8,6 +8,7 @@ use rmcp::{
     schemars, tool, tool_router,
 };
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::{
     auth::AuthContext,
@@ -102,6 +103,18 @@ pub struct ProgressionRecommendationsParams {
         description = "Split day name to evaluate (e.g. 'DAY A'). Defaults to the first day of the active plan."
     )]
     pub day_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeletePlanDayParams {
+    #[schemars(description = "Split day name to delete from the active plan, e.g. 'DAY C'")]
+    pub day_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DeleteSessionParams {
+    #[schemars(description = "UUID of the logged workout session to delete")]
+    pub session_id: String,
 }
 
 #[tool_router]
@@ -290,6 +303,57 @@ impl GymMcpServer {
             "dayName": day.name,
             "recommendations": recommendations
         }))
+    }
+
+    #[tool(
+        description = "Delete a split day (e.g. 'DAY C') from the active workout plan and return the updated plan."
+    )]
+    async fn delete_plan_day(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(DeletePlanDayParams { day_name }): Parameters<DeletePlanDayParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = Self::extract_auth(&parts)?;
+        let deleted = self
+            .repo
+            .delete_plan_day_by_name(auth.user_id, &day_name)
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        if !deleted {
+            return Err(ErrorData::invalid_params(
+                format!("Split day `{day_name}` not found in active plan"),
+                None,
+            ));
+        }
+        let plan = self
+            .repo
+            .get_active_plan(auth.user_id)
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        Self::json_result(&serde_json::json!({ "deleted": true, "plan": plan }))
+    }
+
+    #[tool(description = "Delete a logged workout session by UUID.")]
+    async fn delete_session(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(DeleteSessionParams { session_id }): Parameters<DeleteSessionParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let auth = Self::extract_auth(&parts)?;
+        let parsed_id = Uuid::parse_str(session_id.trim())
+            .map_err(|_| ErrorData::invalid_params("session_id must be a valid UUID", None))?;
+        let deleted = self
+            .repo
+            .delete_session(auth.user_id, parsed_id)
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        if !deleted {
+            return Err(ErrorData::invalid_params(
+                format!("Workout session `{parsed_id}` not found"),
+                None,
+            ));
+        }
+        Self::json_result(&serde_json::json!({ "deleted": true, "sessionId": parsed_id }))
     }
 }
 
