@@ -24,16 +24,16 @@ Prioritized checklist of remaining items across **iOS**, **Rust API / MCP**, and
 
 ---
 
-## P0 · Personal Production & Security Hardening
+## P0 · Personal Production & Security Hardening *(Completed except TestFlight)*
 
 | Status | Area | Item | Details | Primary Files |
 |---|---|---|---|---|
-| [ ] | Security | **Rotate bootstrap tokens & mint per-device iOS token** | Mint a dedicated token for the iPhone (`POST /api/v1/tokens`) and rotate `bootstrap-ios-token` & `bootstrap-mcp-token` in Azure Container Apps. | `infra/main.bicep`, `infra/README.md` |
-| [ ] | Security | **Rate-limit OAuth 2.1 endpoints** | Add IP rate limiting on `POST /oauth/register`, `POST /oauth/authorize`, and `POST /oauth/token` to prevent spam DCR registrations and brute-force guessing. | `backend/src/oauth/mod.rs` |
-| [ ] | Security | **Pin `PUBLIC_BASE_URL` and `ALLOWED_HOSTS`** | Replace `ALLOWED_HOSTS=*` and pin `PUBLIC_BASE_URL` to the exact FQDN (or custom domain) to prevent `Host`/`X-Forwarded-Host` spoofing in OAuth discovery metadata and redirects. | `infra/main.bicep`, `backend/src/oauth/mod.rs` |
-| [ ] | Hygiene | **Prune expired OAuth rows** | Clean up expired `oauth_authorization_codes`, rotated `oauth_refresh_tokens`, and expired OAuth rows in `public.api_tokens` (opportunistic cleanup or scheduled sweep). | `backend/src/repo/postgres.rs`, `backend/migrations/0004_oauth.sql` |
+| [x] | Security | **Rotate bootstrap tokens & mint per-device iOS token** | Minted dedicated revocable `iphone-15-pro-max` (`api` scope) token and silently rotated `bootstrap-ios-token` & `bootstrap-mcp-token` in Azure Container Apps. | `infra/main.bicep`, `infra/README.md` |
+| [x] | Security | **Rate-limit OAuth 2.1 endpoints** | Added per-IP sliding-window rate limiting on `POST /oauth/register` (10/15m), `POST /oauth/authorize` (15/5m), and `POST /oauth/token` (30/5m) returning `429` + `Retry-After`. | `backend/src/oauth/mod.rs` |
+| [x] | Security | **Pin `PUBLIC_BASE_URL` and `ALLOWED_HOSTS`** | Replaced `ALLOWED_HOSTS=*` and pinned `PUBLIC_BASE_URL` + `ALLOWED_HOSTS` to the exact Azure Container App FQDN in `infra/main.bicep` and on live Azure; verified spoofed `X-Forwarded-Host` is ignored. | `infra/main.bicep`, `backend/src/oauth/mod.rs` |
+| [x] | Hygiene | **Prune expired OAuth rows** | Added `prune_expired_oauth_records` running on startup and opportunistically (at most once per 10m) on token issuance to clean expired/used auth codes, refresh tokens, and expiring OAuth access tokens. | `backend/src/repo/postgres.rs`, `backend/src/main.rs`, `backend/src/oauth/mod.rs` |
 | [ ] | iOS | **Ship via TestFlight** | Replace 7-day Xcode sideloads with 90-day TestFlight builds (and optional automated GitHub Actions upload). | `ios/GymTracker/GymTracker.xcodeproj` |
-| [ ] | Reliability | **Cold-start tolerance (`minReplicas: 0`)** | Ensure `GymAPIClient` uses a ~30s timeout + automatic retry during ~10–15s Azure scale-from-zero wakeups, or set `minReplicas: 1` for instant responses. | `infra/main.bicep`, `ios/GymTracker/GymTracker/Services/GymAPIClient.swift` |
+| [x] | Reliability | **Cold-start tolerance (`minReplicas: 0`)** | Added automatic single retry after 1.5s in `GymAPIClient` on `502`/`503`/`504` and transient timeout/connection errors for idempotent reads and `/api/v1/sessions/sync`. | `infra/main.bicep`, `ios/GymTracker/GymTracker/Services/GymAPIClient.swift` |
 
 ---
 
