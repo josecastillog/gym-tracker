@@ -33,30 +33,13 @@ lifting,weights,strength,hypertrophy,bodybuilding,progression,sets,reps,timer,ba
 
 ### Description
 ```text
-PlainSets is the fast, distraction-free gym log built for lifters who want progressive overload without bloated social feeds, subscriptions, or clunky menus.
+PlainSets is a fast, distraction-free gym log built for progressive overload—with your own AI assistant plugged straight into your training history.
 
-Open your split, tap to log your sets, and let PlainSets track when it is time to add weight—and whenever you want deeper coaching, connect your own AI assistant directly to your workout history.
-
-BUILT FOR THE GYM FLOOR
-• One-tap set logging with your last working weights and target rep ranges pre-loaded
-• Automatic floating rest timer with instant -15s / +30s adjustments and customizable presets (60s, 90s, 2m, 3m)
-• Quick exercise swap when a machine or bench is taken—without messing up your long-term program
-• Works 100% offline in basements and dead-zone gyms, then syncs automatically when you reconnect
-
-SMART DOUBLE PROGRESSION
-• PlainSets watches your rep targets across every exercise
-• The moment you hit the top of your rep range across your working sets, you get a clean "Ready to bump" cue with a 1-tap weight suggestion
-• Track estimated 1RM curves and full session history for every single lift
-
-CONNECT YOUR OWN AI ASSISTANT
-• Built-in, secure AI Connector works with Claude, ChatGPT, Gemini, Grok, Muse, and more
-• Ask your assistant to analyze plateaus, spot volume gaps, review your last 4 weeks, or build and import a fresh split directly into PlainSets
-• Uses standard OAuth sign-in with your explicit approval—revoke access anytime
-
-ZERO SETUP FRICTION
-• Paste any workout split in plain text (or ask your AI assistant to create one) and start lifting in seconds
-• Full dark-mode design tuned for clarity under gym lighting
-• No ads. No tracking. No paywalled basic logging. Delete your account and all data anytime from Settings.
+• One-tap logging: Last working weights pre-loaded, automatic floating rest timer, and instant machine swaps when equipment is busy.
+• Coach with your own AI: Securely connect Claude, ChatGPT, Gemini, Grok, or Muse to analyze plateaus, review trends, or import a new split in seconds.
+• Smart double progression: Automatic cues tell you the exact lift to bump weight—plus estimated 1RM curves for every exercise.
+• Instant split setup: Paste any routine in plain text and start lifting immediately.
+• Offline-first & private: Works without reception in basement gyms, syncs automatically, and includes zero ads or tracking.
 ```
 
 ### App Review Notes
