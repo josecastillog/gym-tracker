@@ -12,7 +12,7 @@ Upload in order under **6.9" Display**:
 ## Listing Fields
 
 - **App Name (29/30):** `PlainSets: Gym Log & AI Coach`
-- **Subtitle (30/30):** `Simple Workout & Split Tracker`
+- **Subtitle (26/30):** `Workout Tracker & Strength`
 - **Primary Category:** `Health & Fitness`
 - **Age Rating:** `4+`
 - **Price:** `Free`
@@ -26,10 +26,16 @@ Upload in order under **6.9" Display**:
 Log sets in one tap, get automatic double-progression weight cues, and connect Claude, ChatGPT, or Gemini directly to your workout log.
 ```
 
-### Keywords (100/100 — zero duplicates with Title/Subtitle)
+### Keywords (100/100 — zero duplicates, singular stemmed by Apple, no third-party trademarks)
 ```text
-lifting,weights,strength,hypertrophy,bodybuilding,progression,sets,reps,timer,barbell,1rm,pr,fitness
+mcp,assistant,trainer,lifting,weight,hypertrophy,progression,overload,split,routine,set,rep,timer,pr
 ```
+
+*(Note: `ai` is already indexed from the App Name at highest search weight; keep third-party trademarks like `claude`/`chatgpt`/`gemini` out of the hidden Keywords field to avoid Guideline 2.3.7 rejection.)*
+
+### Optional US Discoverability Boost (`Spanish (Mexico)` Secondary Locale)
+- **es-MX Subtitle:** `Diario de Gym, Pesas y AI`
+- **es-MX Keywords (99/100):** `gimnasio,entrenamiento,fuerza,series,repeticiones,rest,barbell,1rm,bodybuilding,fitness,plan,mcp,pr`
 
 ### Description
 ```text
