@@ -62,7 +62,8 @@ enum KeychainStore {
 }
 
 enum BackendConfigStore {
-    static let defaultBaseURLString = "https://gym-tracker-api.wittystone-b68641f1.westus2.azurecontainerapps.io"
+    static let defaultBaseURLString = "https://api.plainsets.com"
+    private static let legacyAzureBaseURLString = "https://gym-tracker-api.wittystone-b68641f1.westus2.azurecontainerapps.io"
     private static let baseURLKey = "gym_tracker_api_base_url"
 
     static var baseURLString: String {
@@ -70,6 +71,10 @@ enum BackendConfigStore {
             let stored = UserDefaults.standard.string(forKey: baseURLKey)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let stored, !stored.isEmpty {
+                if stored == legacyAzureBaseURLString {
+                    UserDefaults.standard.set(defaultBaseURLString, forKey: baseURLKey)
+                    return defaultBaseURLString
+                }
                 return stored
             }
             return defaultBaseURLString
