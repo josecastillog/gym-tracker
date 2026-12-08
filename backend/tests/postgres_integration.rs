@@ -217,4 +217,43 @@ async fn postgres_migrations_and_roundtrip_sync() {
             .unwrap()
             .is_none()
     );
+
+    // Multi-user OIDC creation + custom exercise + account deletion cascade on real Postgres
+    let temp_user = repo
+        .resolve_or_create_oidc_user(&gym_tracker_api::domain::models::OidcIdentityInput {
+            provider: "apple".to_string(),
+            subject: format!("pg-apple-{}", Uuid::new_v4()),
+            email: Some(format!("del-{}@example.com", Uuid::new_v4().simple())),
+            email_verified: true,
+            display_name: Some("Temp User".to_string()),
+            owner_email: None,
+            owner_user_id: DEFAULT_PERSONAL_USER_ID,
+        })
+        .await
+        .unwrap();
+    let temp_plan = parse_plan_text("Temp Split\n\nDAY A\nMy Custom PG Lift (3x10-12)").unwrap();
+    repo.import_plan(temp_user.id, &temp_plan).await.unwrap();
+    let temp_tok_hash = hash_token(&format!("gt_live_temp_{}", Uuid::new_v4()));
+    repo.upsert_named_token(
+        temp_user.id,
+        "temp-ios",
+        &temp_tok_hash,
+        &[SCOPE_API.to_string()],
+    )
+    .await
+    .unwrap();
+    assert!(
+        repo.verify_api_token(&temp_tok_hash)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(repo.delete_user(temp_user.id).await.unwrap());
+    assert!(repo.get_user(temp_user.id).await.unwrap().is_none());
+    assert!(
+        repo.verify_api_token(&temp_tok_hash)
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

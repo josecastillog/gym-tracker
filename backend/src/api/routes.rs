@@ -270,3 +270,15 @@ pub async fn logout(State(state): State<AppState>, auth: AuthContext) -> AppResu
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+pub async fn delete_account(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> AppResult<StatusCode> {
+    let deleted = state.repo.delete_user(auth.user_id).await?;
+    if !deleted {
+        return Err(AppError::NotFound("User account not found".to_string()));
+    }
+    tracing::info!(user_id = %auth.user_id, "Permanently deleted user account and all associated data");
+    Ok(StatusCode::NO_CONTENT)
+}

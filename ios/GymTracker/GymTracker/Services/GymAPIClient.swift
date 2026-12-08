@@ -136,6 +136,13 @@ struct GymAPIClient: Sendable {
         )
     }
 
+    func deleteAccount() async throws {
+        try await sendNoContent(
+            path: "/api/v1/account",
+            method: "DELETE"
+        )
+    }
+
     // MARK: - Public OIDC / Sign-In Endpoints
 
     static func fetchAuthProviders(baseURL: URL) async throws -> AuthProvidersDTO {

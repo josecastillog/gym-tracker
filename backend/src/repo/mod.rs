@@ -22,6 +22,7 @@ pub trait GymRepository: Send + Sync {
     async fn ping(&self) -> AppResult<()>;
 
     async fn get_user(&self, user_id: Uuid) -> AppResult<Option<User>>;
+    async fn delete_user(&self, user_id: Uuid) -> AppResult<bool>;
 
     // Token auth (Option 1B: DB-backed SHA-256 hashed scoped PATs)
     async fn verify_api_token(&self, token_hash: &str) -> AppResult<Option<ApiTokenMetadata>>;

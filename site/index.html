@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PlainSets — Simple Gym Log + AI MCP</title>
+  <meta name="description" content="PlainSets is a fast, offline-first iOS gym log with double-progression cues, built-in rest timer, and an OAuth 2.1 MCP server for Gemini, Claude, and ChatGPT." />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #0a0a0c;
+      color: #f4f1ea;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+    }
+    .wrap { max-width: 760px; margin: 0 auto; padding: 64px 24px 80px; }
+    .pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #ff6b1f;
+      background: rgba(255, 107, 31, 0.14);
+      padding: 5px 12px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: clamp(34px, 6vw, 48px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -0.02em; }
+    .lead { font-size: 18px; color: #a1a1aa; margin: 0 0 36px; max-width: 600px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 48px; }
+    .card {
+      background: #161619;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .card h2 { font-size: 16px; margin: 0 0 8px; color: #f4f1ea; }
+    .card p { font-size: 14px; color: #a1a1aa; margin: 0; }
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 20px;
+      font-size: 14px;
+      color: #71717a;
+    }
+    a { color: #ff6b1f; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <span class="pill">PlainSets · iOS + MCP</span>
+    <h1>Simple sets.<br />Smarter progression.</h1>
+    <p class="lead">
+      A minimalist, offline-first gym logger for iPhone with 1-tap double-progression cues, an automatic rest timer, and secure OAuth 2.1 MCP access so Gemini, Claude, or ChatGPT can coach your training directly.
+    </p>
+
+    <section class="grid">
+      <div class="card">
+        <h2>Zero-Friction Logging</h2>
+        <p>Tap once to log sets, swap busy machines on the fly, and stay on pace with an automatic sticky rest timer.</p>
+      </div>
+      <div class="card">
+        <h2>Double Progression Cues</h2>
+        <p>Automatically highlights when you hit the top of your rep range so you can bump weight in a single tap.</p>
+      </div>
+      <div class="card">
+        <h2>Native AI via MCP</h2>
+        <p>Connect PlainSets to Gemini, Claude, or ChatGPT over OAuth 2.1 to import splits, inspect history, and review trends.</p>
+      </div>
+    </section>
+
+    <footer>
+      <span>&copy; 2026 PlainSets</span>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/support">Support</a>
+    </footer>
+  </main>
+</body>
+</html>

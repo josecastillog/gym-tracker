@@ -87,6 +87,7 @@ pub fn build_router_with_oidc(
         )
         .route("/tokens/{token_id}", delete(routes::revoke_token))
         .route("/auth/logout", post(routes::logout))
+        .route("/account", delete(routes::delete_account))
         .layer(middleware::from_fn_with_state(
             api_auth_state,
             require_bearer_auth,

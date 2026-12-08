@@ -145,6 +145,25 @@ final class GymStore {
         persistCache()
     }
 
+    func deleteAccount() async throws {
+        guard let client = makeClient() else {
+            throw GymAPIError.unauthorized
+        }
+        try await client.deleteAccount()
+        KeychainStore.delete(.apiToken)
+        KeychainStore.delete(.mcpToken)
+        plans = []
+        sessions = []
+        activeSession = nil
+        pendingSyncSessionIds = []
+        pendingDeleteSessionIds = []
+        connectedDisplayName = nil
+        lastSyncError = nil
+        lastSyncedAt = nil
+        hasSyncedWithServer = false
+        persistCache()
+    }
+
     func refreshFromServer() async {
         guard let client = makeClient(), !isSyncing else { return }
         isSyncing = true

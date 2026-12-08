@@ -156,6 +156,23 @@ impl GymRepository for InMemoryRepo {
         Ok(state.users.get(&user_id).cloned())
     }
 
+    async fn delete_user(&self, user_id: Uuid) -> AppResult<bool> {
+        let mut state = self.state.write().unwrap();
+        let existed = state.users.remove(&user_id).is_some();
+        if existed {
+            state.identities.retain(|_, uid| *uid != user_id);
+            state.tokens_by_hash.retain(|_, t| t.user_id != user_id);
+            state.oauth_auth_codes.retain(|_, c| c.user_id != user_id);
+            state
+                .oauth_refresh_tokens
+                .retain(|_, t| t.user_id != user_id);
+            state.plans.retain(|p| p.user_id != user_id);
+            state.sessions.retain(|_, s| s.user_id != user_id);
+            state.exercises.retain(|e| e.owner_user_id != Some(user_id));
+        }
+        Ok(existed)
+    }
+
     async fn verify_api_token(&self, token_hash: &str) -> AppResult<Option<ApiTokenMetadata>> {
         let mut state = self.state.write().unwrap();
         let now = Utc::now();

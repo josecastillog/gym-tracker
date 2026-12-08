@@ -91,6 +91,12 @@ impl TokenCache {
             guard.retain(|_, v| !(v.token.user_id == user_id && v.token.name == name));
         }
     }
+
+    fn invalidate_by_user(&self, user_id: Uuid) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.retain(|_, v| v.token.user_id != user_id);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -379,6 +385,31 @@ impl GymRepository for PostgresRepo {
             created_at: r.get("created_at"),
             updated_at: r.get("updated_at"),
         }))
+    }
+
+    async fn delete_user(&self, user_id: Uuid) -> AppResult<bool> {
+        let mut tx = self.pool.begin().await?;
+
+        // Delete sessions and plans first so `set_entries`/`plan_day_exercises` rows referencing
+        // user-owned `exercises` (ON DELETE RESTRICT) are removed before cascading `exercises`.
+        sqlx::query("delete from public.workout_sessions where user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+
+        sqlx::query("delete from public.workout_plans where user_id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+
+        let result = sqlx::query("delete from public.users where id = $1")
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+
+        tx.commit().await?;
+        self.token_cache.invalidate_by_user(user_id);
+        Ok(result.rows_affected() > 0)
     }
 
     async fn verify_api_token(&self, token_hash: &str) -> AppResult<Option<ApiTokenMetadata>> {

@@ -15,6 +15,8 @@ struct SettingsSheet: View {
     @State private var authError: String?
     @State private var isTesting = false
     @State private var isSigningIn = false
+    @State private var isDeletingAccount = false
+    @State private var showingDeleteAccountConfirm = false
     @State private var providers = AuthProvidersDTO(
         googleEnabled: false,
         appleNativeEnabled: false,
@@ -47,7 +49,7 @@ struct SettingsSheet: View {
                             .foregroundStyle(connectionColor)
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        if store.isSyncing || isTesting || isSigningIn {
+                        if store.isSyncing || isTesting || isSigningIn || isDeletingAccount {
                             ProgressView()
                                 .controlSize(.small)
                         }
@@ -140,7 +142,19 @@ struct SettingsSheet: View {
                                 Spacer()
                             }
                         }
-                        .disabled(isSigningIn || isTesting)
+                        .disabled(isSigningIn || isTesting || isDeletingAccount)
+
+                        Button(role: .destructive) {
+                            showingDeleteAccountConfirm = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text(isDeletingAccount ? "Deleting Account..." : "Delete Account")
+                                    .font(.footnote.weight(.medium))
+                                Spacer()
+                            }
+                        }
+                        .disabled(isSigningIn || isTesting || isDeletingAccount)
                     }
 
                     DisclosureGroup("Personal Token & Server URL", isExpanded: $showManualToken) {
@@ -239,6 +253,21 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Connect AI (MCP)")
                 }
+
+                Section {
+                    if let privacyURL = URL(string: "https://plainsets.app/privacy") {
+                        Link(destination: privacyURL) {
+                            Label("Privacy Policy", systemImage: "hand.raised")
+                        }
+                    }
+                    if let supportURL = URL(string: "https://plainsets.app/support") {
+                        Link(destination: supportURL) {
+                            Label("Support & Help", systemImage: "questionmark.circle")
+                        }
+                    }
+                } header: {
+                    Text("About & Legal")
+                }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -247,6 +276,14 @@ struct SettingsSheet: View {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
                 }
+            }
+            .alert("Delete Account Permanently?", isPresented: $showingDeleteAccountConfirm) {
+                Button("Delete Account", role: .destructive) {
+                    Task { await deleteAccount() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes your PlainSets account, workout plans, training history, and connected AI tokens. This action cannot be undone.")
             }
             .task {
                 await loadProviders()
@@ -380,6 +417,22 @@ struct SettingsSheet: View {
         await store.signOut()
         apiTokenText = ""
         statusBanner = "Signed out."
+    }
+
+    private func deleteAccount() async {
+        isDeletingAccount = true
+        authError = nil
+        statusBanner = nil
+        defer { isDeletingAccount = false }
+
+        do {
+            try await store.deleteAccount()
+            apiTokenText = ""
+            mcpTokenText = ""
+            statusBanner = "Account and all associated data deleted."
+        } catch {
+            authError = error.localizedDescription
+        }
     }
 
     private func saveAndConnect() async {

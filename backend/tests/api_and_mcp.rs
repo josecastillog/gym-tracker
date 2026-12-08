@@ -1142,3 +1142,380 @@ async fn oidc_multi_user_identity_mobile_exchange_logout_and_authorize_buttons()
     assert!(location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
     assert!(location.contains("client_id=google-client-123.apps.googleusercontent.com"));
 }
+
+#[tokio::test]
+async fn multi_user_data_isolation_across_rest_mcp_and_account_deletion() {
+    use gym_tracker_api::domain::models::OidcIdentityInput;
+
+    let repo = Arc::new(InMemoryRepo::seeded());
+    let app = build_router(
+        repo.clone(),
+        AllowedHostsConfig::Any,
+        CancellationToken::new(),
+    );
+
+    // User A = seeded personal user; User B = distinct OIDC user
+    let user_a_id = DEFAULT_PERSONAL_USER_ID;
+    let user_b = repo
+        .resolve_or_create_oidc_user(&OidcIdentityInput {
+            provider: "apple".to_string(),
+            subject: "apple-sub-bob".to_string(),
+            email: Some("bob@example.com".to_string()),
+            email_verified: true,
+            display_name: Some("Bob".to_string()),
+            owner_email: None,
+            owner_user_id: DEFAULT_PERSONAL_USER_ID,
+        })
+        .await
+        .unwrap();
+    assert_ne!(user_b.id, user_a_id);
+
+    let a_api = "gt_live_user_a_api_token";
+    let a_mcp = "gt_live_user_a_mcp_token";
+    let b_api = "gt_live_user_b_api_token";
+    let b_mcp = "gt_live_user_b_mcp_token";
+
+    let a_tok_meta = repo
+        .upsert_named_token(
+            user_a_id,
+            "a-ios",
+            &hash_token(a_api),
+            &[SCOPE_API.to_string()],
+        )
+        .await
+        .unwrap();
+    repo.upsert_named_token(
+        user_a_id,
+        "a-mcp",
+        &hash_token(a_mcp),
+        &[SCOPE_MCP.to_string()],
+    )
+    .await
+    .unwrap();
+    repo.upsert_named_token(
+        user_b.id,
+        "b-ios",
+        &hash_token(b_api),
+        &[SCOPE_API.to_string()],
+    )
+    .await
+    .unwrap();
+    repo.upsert_named_token(
+        user_b.id,
+        "b-mcp",
+        &hash_token(b_mcp),
+        &[SCOPE_MCP.to_string()],
+    )
+    .await
+    .unwrap();
+
+    // User A imports a private plan and syncs a session with a custom exercise
+    let import_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/plans/import")
+                .header(header::AUTHORIZATION, format!("Bearer {a_api}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "text": "Alice Private Split\n\nDAY A\nBarbell Squat (4x6-10)\nAlice Custom Exercise (3x10-12)"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(import_a.status(), StatusCode::CREATED);
+    let plan_a = read_json(import_a).await["plan"].clone();
+    let plan_a_id = plan_a["id"].as_str().unwrap().to_string();
+    let day_a_id = plan_a["days"][0]["id"].as_str().unwrap().to_string();
+    let rx_a_id = plan_a["days"][0]["exercises"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let sess_a_id = Uuid::new_v4();
+    let sync_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/sessions/sync")
+                .header(header::AUTHORIZATION, format!("Bearer {a_api}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "sessions": [{
+                            "id": sess_a_id,
+                            "planDayId": day_a_id,
+                            "title": "Alice Secret Leg Day",
+                            "startedAt": "2026-12-06T12:00:00Z",
+                            "completedAt": "2026-12-06T13:00:00Z",
+                            "bodyweightUnit": "lb",
+                            "sets": [{
+                                "id": Uuid::new_v4(),
+                                "exerciseName": "Alice Custom Exercise",
+                                "setNumber": 1,
+                                "weight": 135.0,
+                                "unit": "lb",
+                                "reps": 10,
+                                "isWarmup": false,
+                                "loggedAt": "2026-12-06T12:15:00Z"
+                            }]
+                        }]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sync_a.status(), StatusCode::OK);
+
+    // 1. User B cannot read User A's plan, plans list, sessions, or custom exercises via REST
+    let b_plan = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/plan")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(b_plan.status(), StatusCode::OK);
+    assert!(read_json(b_plan).await["plan"].is_null());
+
+    let b_plans = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/plans")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read_json(b_plans).await["plans"].as_array().unwrap().len(),
+        0
+    );
+
+    let b_sessions = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/sessions")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        read_json(b_sessions).await["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let b_exercises = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/exercises")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let b_ex_list = read_json(b_exercises).await["exercises"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        !b_ex_list
+            .iter()
+            .any(|e| e["name"] == "Alice Custom Exercise")
+    );
+
+    // 2. User B cannot mutate or delete ANY of User A's plans, days, exercises, sessions, or tokens
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            format!("/api/v1/plans/{plan_a_id}/activate"),
+            String::new(),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/plans/{plan_a_id}"),
+            String::new(),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/plans/days/{day_a_id}"),
+            String::new(),
+        ),
+        (
+            Method::PATCH,
+            format!("/api/v1/plans/days/{day_a_id}/exercises/{rx_a_id}"),
+            json!({ "exerciseName": "Hacked Exercise" }).to_string(),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/sessions/{sess_a_id}"),
+            String::new(),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/v1/tokens/{}", a_tok_meta.id),
+            String::new(),
+        ),
+    ] {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(&uri)
+            .header(header::AUTHORIZATION, format!("Bearer {b_api}"));
+        if !body.is_empty() {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+        }
+        let res = app
+            .clone()
+            .oneshot(builder.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "Expected 404 when User B targets User A resource {uri}"
+        );
+    }
+
+    // 3. User B cannot read or delete User A's data over /mcp
+    let b_mcp_sessions = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::AUTHORIZATION, format!("Bearer {b_mcp}"))
+                .header(header::HOST, "gym.example.com")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "tools/call")
+                .header("Mcp-Name", "get_recent_sessions")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "get_recent_sessions",
+                            "arguments": { "limit": 10 },
+                            "_meta": {
+                                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0" },
+                                "io.modelcontextprotocol/clientCapabilities": {}
+                            }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(b_mcp_sessions.status(), StatusCode::OK);
+    let b_mcp_body = read_json(b_mcp_sessions).await;
+    assert!(!b_mcp_body.to_string().contains("Alice Secret Leg Day"));
+
+    let b_mcp_delete = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::AUTHORIZATION, format!("Bearer {b_mcp}"))
+                .header(header::HOST, "gym.example.com")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", "2026-07-28")
+                .header("Mcp-Method", "tools/call")
+                .header("Mcp-Name", "delete_session")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "delete_session",
+                            "arguments": { "session_id": sess_a_id.to_string() },
+                            "_meta": {
+                                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1.0" },
+                                "io.modelcontextprotocol/clientCapabilities": {}
+                            }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(b_mcp_delete.status(), StatusCode::OK);
+    assert!(
+        read_json(b_mcp_delete)
+            .await
+            .to_string()
+            .contains("not found")
+    );
+
+    // 4. User B deletes their own account -> User B token immediately returns 401, User A is untouched
+    let del_b = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/v1/account")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_b.status(), StatusCode::NO_CONTENT);
+
+    let b_after_del = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/me")
+                .header(header::AUTHORIZATION, format!("Bearer {b_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(b_after_del.status(), StatusCode::UNAUTHORIZED);
+
+    let a_still_intact = app
+        .oneshot(
+            Request::get("/api/v1/sessions")
+                .header(header::AUTHORIZATION, format!("Bearer {a_api}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(a_still_intact.status(), StatusCode::OK);
+    assert!(
+        read_json(a_still_intact)
+            .await
+            .to_string()
+            .contains("Alice Secret Leg Day")
+    );
+}
