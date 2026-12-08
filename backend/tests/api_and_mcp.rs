@@ -1117,6 +1117,8 @@ async fn oidc_multi_user_identity_mobile_exchange_logout_and_authorize_buttons()
     .unwrap();
     assert!(html.contains("Continue with Google"));
     assert!(html.contains("Continue with Apple"));
+    assert!(!html.contains("personal MCP token"));
+    assert!(!html.contains("access_key"));
 
     let redirect_res = app
         .oneshot(

@@ -759,42 +759,32 @@ fn render_authorize_page(
     let mut oidc_buttons = String::new();
     if oidc.google_enabled() {
         oidc_buttons.push_str(
-            r#"<button class="oidc-btn google" type="submit" name="action" value="google">Continue with Google</button>"#,
+            r##"<button class="oidc-btn google" type="submit" name="action" value="google"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg><span>Continue with Google</span></button>"##,
         );
     }
     if oidc.apple_web_enabled() {
         oidc_buttons.push_str(
-            r#"<button class="oidc-btn apple" type="submit" name="action" value="apple">Continue with Apple</button>"#,
+            r#"<button class="oidc-btn apple" type="submit" name="action" value="apple"><svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/></svg><span>Continue with Apple</span></button>"#,
         );
     }
 
     let auth_controls_html = if has_oidc {
         format!(
             r#"<div class="oidc-stack">{oidc_buttons}</div>
-      <details class="fallback">
-        <summary>Or approve with personal MCP token</summary>
-        <div class="fallback-body">
-          <label for="access_key">Personal MCP Bearer Token</label>
-          <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" />
-          <button class="approve full" type="submit" name="action" value="approve">Approve with Token</button>
-        </div>
-      </details>
-      <div class="actions">
-        <button class="deny" type="submit" name="action" value="deny">Deny</button>
-      </div>"#
+      <button class="cancel" type="submit" name="action" value="deny">Cancel</button>"#
         )
     } else {
-        r#"<label for="access_key">Your MCP Bearer Token (bootstrap-mcp-token)</label>
+        r#"<label for="access_key">Access Token</label>
       <input id="access_key" name="access_key" type="password" placeholder="gt_live_..." autocomplete="current-password" autofocus />
       <div class="actions">
         <button class="approve" type="submit" name="action" value="approve">Approve &amp; Connect</button>
-        <button class="deny" type="submit" name="action" value="deny">Deny</button>
+        <button class="deny" type="submit" name="action" value="deny">Cancel</button>
       </div>"#
             .to_string()
     };
 
     let html = format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -809,69 +799,163 @@ fn render_authorize_page(
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
-      background: #121212;
+      padding: 24px 16px;
+      background: radial-gradient(circle at top, #17171c 0%, #0a0a0c 60%);
       color: #f4f1ea;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }}
     .card {{
       width: 100%;
       max-width: 420px;
-      background: #1c1c1e;
-      border: 1px solid #2c2c2e;
-      border-radius: 18px;
-      padding: 28px 24px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      background: #161619;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: 22px;
+      padding: 32px 26px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
     }}
-    .badge {{
-      display: inline-block;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: #e07a3d;
-      background: rgba(224, 122, 61, 0.14);
-      padding: 4px 10px;
-      border-radius: 999px;
+    .brand {{
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 22px;
+    }}
+    .logo-wrap {{
+      width: 58px;
+      height: 58px;
+      border-radius: 15px;
+      background: radial-gradient(circle at 50% 45%, #202026 0%, #101012 100%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
       margin-bottom: 12px;
     }}
-    h1 {{ margin: 0 0 8px; font-size: 22px; line-height: 1.25; }}
-    p {{ margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: #a1a1aa; }}
-    .scopes {{
-      background: #141416;
-      border: 1px solid #2c2c2e;
-      border-radius: 12px;
-      padding: 12px 14px;
-      margin-bottom: 18px;
-      font-size: 13px;
-      color: #d4d4d8;
+    .logo-wrap svg {{
+      width: 44px;
+      height: 44px;
+      display: block;
     }}
-    .oidc-stack {{ display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }}
+    .brand-name {{
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #ff6b1f;
+      margin-bottom: 8px;
+    }}
+    h1 {{
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: #f4f1ea;
+    }}
+    .subtitle {{
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #a1a1aa;
+    }}
+    .subtitle strong {{
+      color: #f4f1ea;
+      font-weight: 600;
+    }}
+    .perms {{
+      background: #101013;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 14px;
+      padding: 15px 16px;
+      margin-bottom: 22px;
+    }}
+    .perms-title {{
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: #a1a1aa;
+      margin: 0 0 11px;
+    }}
+    .perms ul {{
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }}
+    .perms li {{
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13.5px;
+      line-height: 1.4;
+      color: #e4e4e7;
+    }}
+    .check {{
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      margin-top: 1px;
+      color: #ff6b1f;
+    }}
+    .oidc-stack {{
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-bottom: 10px;
+    }}
     .oidc-btn {{
       width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
       padding: 13px 16px;
-      border-radius: 12px;
+      border-radius: 13px;
       font-size: 15px;
       font-weight: 600;
       cursor: pointer;
       border: none;
+      transition: transform 0.08s ease, opacity 0.15s ease, background-color 0.15s ease;
     }}
-    .oidc-btn.google {{ background: #ffffff; color: #121212; }}
-    .oidc-btn.apple {{ background: #000000; color: #ffffff; border: 1px solid #3a3a3c; }}
-    details.fallback {{
-      margin-bottom: 16px;
-      background: #141416;
-      border: 1px solid #2c2c2e;
+    .oidc-btn:active {{ transform: scale(0.99); }}
+    .oidc-btn.google {{
+      background: #ffffff;
+      color: #111113;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+    }}
+    .oidc-btn.google:hover {{ background: #f4f4f5; }}
+    .oidc-btn.apple {{
+      background: #000000;
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }}
+    .oidc-btn.apple:hover {{ background: #141416; }}
+    .btn-icon {{
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+      display: block;
+    }}
+    .cancel {{
+      width: 100%;
+      padding: 11px 14px;
       border-radius: 12px;
-      padding: 10px 12px;
-    }}
-    details.fallback summary {{
-      cursor: pointer;
-      font-size: 13px;
-      color: #a1a1aa;
+      font-size: 14px;
       font-weight: 500;
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      color: #a1a1aa;
+      transition: color 0.15s ease, background-color 0.15s ease;
     }}
-    .fallback-body {{ margin-top: 12px; }}
+    .cancel:hover {{
+      color: #f4f1ea;
+      background: rgba(255, 255, 255, 0.05);
+    }}
     label {{
       display: block;
       font-size: 13px;
@@ -884,7 +968,7 @@ fn render_authorize_page(
       padding: 12px 14px;
       border-radius: 12px;
       border: 1px solid #3a3a3c;
-      background: #121214;
+      background: #101013;
       color: #fff;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 13px;
@@ -892,19 +976,20 @@ fn render_authorize_page(
     }}
     input[type="password"]:focus {{
       outline: none;
-      border-color: #e07a3d;
+      border-color: #ff6b1f;
     }}
     .error {{
       background: rgba(239, 68, 68, 0.14);
       border: 1px solid rgba(239, 68, 68, 0.4);
       color: #fca5a5;
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 10px 12px;
       font-size: 13px;
       margin-bottom: 16px;
+      text-align: center;
     }}
     .actions {{ display: flex; flex-direction: row-reverse; gap: 10px; }}
-    button {{
+    .actions button {{
       flex: 1;
       padding: 12px 14px;
       border-radius: 12px;
@@ -913,20 +998,64 @@ fn render_authorize_page(
       cursor: pointer;
       border: none;
     }}
-    .full {{ width: 100%; }}
-    .approve {{ background: #e07a3d; color: #121212; }}
-    .deny {{ background: #2c2c2e; color: #e4e4e7; }}
+    .approve {{ background: #ff6b1f; color: #111113; }}
+    .deny {{ background: #27272a; color: #e4e4e7; }}
+    .footer {{
+      margin: 18px 0 0;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
+      text-align: center;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #71717a;
+    }}
+    .footer a {{
+      color: #a1a1aa;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }}
+    .footer a:hover {{ color: #f4f1ea; }}
   </style>
 </head>
 <body>
   <main class="card">
-    <span class="badge">PlainSets MCP · OAuth 2.1</span>
-    <h1>Authorize {client_name}</h1>
-    <p><strong>{client_name}</strong> is requesting MCP access to read/update your workout plans, inspect training history, and generate progression recommendations.</p>
-    <div class="scopes">
-      <strong>Scope:</strong> <code>mcp</code> (API admin/iOS endpoints remain isolated)
-    </div>
+    <header class="brand">
+      <div class="logo-wrap" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="8.2" y="25.5" width="3.8" height="13" rx="1.9" fill="#ff6b1f"/>
+          <rect x="13.2" y="22.2" width="4" height="19.6" rx="2" fill="#ff6b1f"/>
+          <rect x="18.5" y="19" width="4.2" height="26" rx="2.1" fill="#f4f1ea"/>
+          <rect x="23.8" y="29.2" width="16.4" height="5.6" rx="1" fill="#f4f1ea"/>
+          <rect x="41.3" y="19" width="4.2" height="26" rx="2.1" fill="#f4f1ea"/>
+          <rect x="46.8" y="22.2" width="4" height="19.6" rx="2" fill="#ff6b1f"/>
+          <rect x="52" y="25.5" width="3.8" height="13" rx="1.9" fill="#ff6b1f"/>
+        </svg>
+      </div>
+      <div class="brand-name">PlainSets</div>
+      <h1>Connect {client_name}</h1>
+      <p class="subtitle">Sign in to connect <strong>{client_name}</strong> to your PlainSets workout log.</p>
+    </header>
+
+    <section class="perms" aria-label="Permissions">
+      <p class="perms-title">What {client_name} will be able to do</p>
+      <ul>
+        <li>
+          <svg class="check" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M16.25 5.75L8.25 13.75L4.5 10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>View your workout plans, exercises, and logged sets</span>
+        </li>
+        <li>
+          <svg class="check" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M16.25 5.75L8.25 13.75L4.5 10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Analyze progress and suggest weight increases</span>
+        </li>
+        <li>
+          <svg class="check" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M16.25 5.75L8.25 13.75L4.5 10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Create or update workout splits when you ask</span>
+        </li>
+      </ul>
+    </section>
+
     {error_html}
+
     <form method="post" action="/oauth/authorize">
       <input type="hidden" name="response_type" value="code" />
       <input type="hidden" name="client_id" value="{client_id}" />
@@ -938,9 +1067,11 @@ fn render_authorize_page(
       <input type="hidden" name="resource" value="{resource_val}" />
       {auth_controls_html}
     </form>
+
+    <p class="footer">You can disconnect anytime from your assistant or PlainSets &middot; <a href="https://plainsets.com/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a></p>
   </main>
 </body>
-</html>"#
+</html>"##
     );
 
     let mut resp = (status, html).into_response();
