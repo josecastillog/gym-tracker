@@ -6,7 +6,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
     case chatGPT = "ChatGPT"
     case gemini = "Gemini"
     case grok = "Grok"
-    case mistral = "Mistral"
+    case muse = "Muse"
     case other = "Other"
 
     var id: String { rawValue }
@@ -21,8 +21,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "Set up in a browser at gemini.google.com. Custom apps are currently rolling out in the US in English on personal Google accounts with Keep Activity turned on."
         case .grok:
             "Set up in a browser at grok.com."
-        case .mistral:
-            "Set up in a browser at chat.mistral.ai (Le Chat / Vibe)."
+        case .muse:
+            "Muse is Meta's assistant, available in the US for now. Set up directly from a Muse chat."
         case .other:
             "Works with any remote MCP client supporting OAuth 2.1 (Cursor, VS Code, Windsurf, Raycast, and more)."
         }
@@ -38,8 +38,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "Gemini is made by Google. What it reads from PlainSets goes to Google."
         case .grok:
             "Grok is made by xAI. What it reads from PlainSets goes to xAI."
-        case .mistral:
-            "Mistral is made by Mistral AI. What it reads from PlainSets goes to Mistral AI."
+        case .muse:
+            "Muse is made by Meta. What it reads from PlainSets goes to Meta."
         case .other:
             "What your assistant reads from PlainSets is shared with that assistant's provider."
         }
@@ -51,7 +51,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
         case .chatGPT: "Open ChatGPT connectors"
         case .gemini: "Open Gemini in a browser"
         case .grok: "Open Grok's connectors"
-        case .mistral: "Open Mistral in a browser"
+        case .muse: "Open a Muse chat"
         case .other: "Open your client's MCP settings"
         }
     }
@@ -66,8 +66,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "In a browser at **gemini.google.com**, open **Settings**, then **Connected Apps**."
         case .grok:
             "In a browser, go to **grok.com/connectors**."
-        case .mistral:
-            "At **chat.mistral.ai**, open **Connectors**."
+        case .muse:
+            "Open **Muse** and start a new chat."
         case .other:
             "Open your assistant's **MCP Servers** or **Connectors** configuration."
         }
@@ -83,8 +83,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "Under Custom apps, click **Add a custom app**, paste this address, and click **Next**."
         case .grok:
             "Click **New Connector**, choose **Custom**, name it **PlainSets**, and paste this address."
-        case .mistral:
-            "Click **+ Add Connector** and switch to **Custom MCP Connector**. Name it **PlainSets**, and paste this address as the Server URL."
+        case .muse:
+            "Copy and send this message in your Muse chat to register PlainSets."
         case .other:
             "Add a new remote **Streamable HTTP** MCP server with OAuth 2.1 enabled and paste this address."
         }
@@ -100,8 +100,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "Gemini opens the PlainSets sign-in page. Sign in with the same account you use here, then approve."
         case .grok:
             "Grok opens the PlainSets sign-in page. Sign in with the same account you use here, then approve."
-        case .mistral:
-            "Click **Connect**. Mistral opens the PlainSets sign-in page. Sign in with the same account you use here, then approve."
+        case .muse:
+            "Muse opens the PlainSets sign-in page. Sign in with the same account you use here, then approve."
         case .other:
             "Your client opens the PlainSets sign-in page. Sign in with the same account you use here, then approve."
         }
@@ -117,8 +117,8 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
             "Type **@** and pick **PlainSets**, on the web or in the Gemini app on your phone."
         case .grok:
             "Ask about your training — Grok uses **PlainSets** whenever your question calls for it."
-        case .mistral:
-            "Click **+** or type **/**, choose **Tools**, and switch **PlainSets** on."
+        case .muse:
+            "Ask Muse to show your recent workouts or active split in **PlainSets**."
         case .other:
             "Ask your assistant about your workouts, progression, or split — PlainSets tools are ready to use."
         }
@@ -147,6 +147,13 @@ struct ConnectAssistantView: View {
 
     private var mcpEndpoint: String {
         BackendConfigStore.mcpEndpointURLString
+    }
+
+    private var copyBoxText: String {
+        if selectedAssistant == .muse {
+            return "Add a custom MCP connector called PlainSets. Server URL: \(mcpEndpoint). It uses standard OAuth sign-in."
+        }
+        return mcpEndpoint
     }
 
     var body: some View {
@@ -214,11 +221,11 @@ struct ConnectAssistantView: View {
                                     .foregroundStyle(.secondary)
                             }
 
-                            HStack(spacing: 10) {
-                                Text(mcpEndpoint)
+                            HStack(alignment: selectedAssistant == .muse ? .bottom : .center, spacing: 10) {
+                                Text(copyBoxText)
                                     .font(.subheadline)
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .lineLimit(selectedAssistant == .muse ? 4 : 1)
                                     .truncationMode(.middle)
                                 Spacer(minLength: 4)
                                 Button {
@@ -387,7 +394,7 @@ struct ConnectAssistantView: View {
     }
 
     private func copyAddress() {
-        UIPasteboard.general.string = mcpEndpoint
+        UIPasteboard.general.string = copyBoxText
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         copiedAddress = true
         Task {
