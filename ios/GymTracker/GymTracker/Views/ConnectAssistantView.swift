@@ -14,7 +14,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
     var setupNote: String {
         switch self {
         case .claude:
-            "Set up at claude.ai or in the Claude desktop app. Once connected it also works in the Claude app on your phone."
+            "Set up directly in the Claude app on your phone, at claude.ai, or in the Claude desktop app."
         case .chatGPT:
             "Set up at chatgpt.com in a browser with Developer mode turned on. Once connected you can use it in your chats."
         case .gemini:
@@ -47,7 +47,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
 
     var step1Title: String {
         switch self {
-        case .claude: "Open Claude on a computer"
+        case .claude: "Open Claude's connectors"
         case .chatGPT: "Turn on developer mode"
         case .gemini: "Open Gemini on a computer"
         case .grok: "Open Grok's connectors"
@@ -59,7 +59,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
     var step1Detail: LocalizedStringKey {
         switch self {
         case .claude:
-            "At **claude.ai** or in the desktop app, go to **Customize → Connectors**."
+            "In the Claude app (or at **claude.ai**), go to **Settings → Connectors** (or **Customize → Connectors**)."
         case .chatGPT:
             "At **chatgpt.com**, open **Settings → Apps → Advanced settings** (or **Security and login**) and turn on **Developer mode**."
         case .gemini:
@@ -110,7 +110,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
     var step4Detail: LocalizedStringKey {
         switch self {
         case .claude:
-            "Click **+**, open **Connectors**, and switch **PlainSets** on. It also appears in the Claude app on your phone."
+            "Tap **+**, open **Connectors**, and switch **PlainSets** on."
         case .chatGPT:
             "In a new chat, open the **+** menu, choose **Developer mode**, and enable **PlainSets**."
         case .gemini:
