@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct GymTrackerApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
     @State private var store: GymStore
     private let initialTab: AppTab
 
@@ -37,7 +38,7 @@ struct GymTrackerApp: App {
             ContentView(initialTab: initialTab)
                 .environment(store)
                 .tint(AppTheme.accent)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme((AppAppearance(rawValue: appearanceRaw) ?? .system).colorScheme)
                 .task {
                     await store.refreshFromServer()
                 }

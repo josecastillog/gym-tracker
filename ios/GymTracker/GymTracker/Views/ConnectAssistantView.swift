@@ -177,7 +177,7 @@ struct ConnectAssistantView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 11)
-                                    .foregroundStyle(isSelected ? Color.black : Color.primary)
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
                                     .background(
                                         isSelected ? AppTheme.accent : AppTheme.surfaceElevated,
                                         in: RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -375,7 +375,7 @@ struct ConnectAssistantView: View {
             VStack(spacing: 0) {
                 Text("\(number)")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.black)
+                    .foregroundStyle(Color.white)
                     .frame(width: 28, height: 28)
                     .background(AppTheme.accent, in: Circle())
 

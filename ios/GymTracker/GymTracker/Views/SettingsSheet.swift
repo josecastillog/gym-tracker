@@ -6,6 +6,7 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(GymStore.self) private var store
+    @AppStorage(AppAppearance.storageKey) private var appearanceRaw = AppAppearance.system.rawValue
 
     @State private var statusBanner: String?
     @State private var authError: String?
@@ -42,6 +43,7 @@ struct SettingsSheet: View {
             List {
                 accountSection
                 connectAISection
+                appearanceSection
                 aboutSection
 
                 if store.isBackendConfigured {
@@ -86,6 +88,17 @@ struct SettingsSheet: View {
     }
 
     // MARK: - Sections
+
+    private var appearanceSection: some View {
+        Section("Appearance") {
+            Picker("Appearance", selection: $appearanceRaw) {
+                ForEach(AppAppearance.allCases) { mode in
+                    Text(mode.label).tag(mode.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
 
     @ViewBuilder
     private var accountSection: some View {
