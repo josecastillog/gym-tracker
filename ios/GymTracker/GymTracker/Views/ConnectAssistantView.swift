@@ -18,7 +18,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
         case .chatGPT:
             "Set up in a browser at chatgpt.com. Once connected it also works in the ChatGPT app on your phone."
         case .gemini:
-            "Gemini custom apps are currently rolling out in the US in English on personal Google accounts with Keep Activity turned on."
+            "Set up in a browser at gemini.google.com. Custom apps are currently rolling out in the US in English on personal Google accounts with Keep Activity turned on."
         case .grok:
             "Set up in a browser at grok.com."
         case .mistral:
@@ -49,9 +49,9 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
         switch self {
         case .claude: "Open Claude's connectors"
         case .chatGPT: "Open ChatGPT connectors"
-        case .gemini: "Open Gemini on a computer"
+        case .gemini: "Open Gemini in a browser"
         case .grok: "Open Grok's connectors"
-        case .mistral: "Open Mistral on a computer"
+        case .mistral: "Open Mistral in a browser"
         case .other: "Open your client's MCP settings"
         }
     }
@@ -63,7 +63,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
         case .chatGPT:
             "At **chatgpt.com**, open **Settings → Apps & Connectors** (or **Connectors**)."
         case .gemini:
-            "At **gemini.google.com**, click **Settings**, then **Connected Apps**."
+            "In a browser at **gemini.google.com**, open **Settings**, then **Connected Apps**."
         case .grok:
             "In a browser, go to **grok.com/connectors**."
         case .mistral:
