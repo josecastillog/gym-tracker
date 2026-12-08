@@ -11,8 +11,8 @@ Upload in order under **6.9" Display**:
 
 ## Listing Fields
 
-- **App Name (29/30):** `PlainSets: Gym Log & AI Coach`
-- **Subtitle (26/30):** `Workout Tracker & Strength`
+- **App Name (27/30):** `PlainSets: AI-Ready Gym Log`
+- **Subtitle (26/30):** `Workout Tracker & MCP Sync`
 - **Primary Category:** `Health & Fitness`
 - **Age Rating:** `4+`
 - **Price:** `Free`
@@ -28,14 +28,14 @@ Log sets in one tap, get automatic double-progression weight cues, and connect C
 
 ### Keywords (100/100 — zero duplicates, singular stemmed by Apple, no third-party trademarks)
 ```text
-mcp,assistant,trainer,lifting,weight,hypertrophy,progression,overload,split,routine,set,rep,timer,pr
+strength,lifting,weight,assistant,coach,hypertrophy,progression,overload,split,routine,set,rep,timer
 ```
 
-*(Note: `ai` is already indexed from the App Name at highest search weight; keep third-party trademarks like `claude`/`chatgpt`/`gemini` out of the hidden Keywords field to avoid Guideline 2.3.7 rejection.)*
+*(Note: `ai` is already indexed from the App Name at #1 weight and `mcp` from the Subtitle at #2 weight; keep third-party trademarks like `claude`/`chatgpt`/`gemini` out of the hidden Keywords field to avoid Guideline 2.3.7 rejection.)*
 
 ### Optional US Discoverability Boost (`Spanish (Mexico)` Secondary Locale)
-- **es-MX Subtitle:** `Diario de Gym, Pesas y AI`
-- **es-MX Keywords (99/100):** `gimnasio,entrenamiento,fuerza,series,repeticiones,rest,barbell,1rm,bodybuilding,fitness,plan,mcp,pr`
+- **es-MX Subtitle (25/30):** `Diario de Gym, Pesas y AI`
+- **es-MX Keywords (95/100):** `gimnasio,entrenamiento,fuerza,series,repeticiones,rest,barbell,1rm,bodybuilding,fitness,plan,pr`
 
 ### Description
 ```text
