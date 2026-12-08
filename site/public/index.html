@@ -17,6 +17,24 @@
       line-height: 1.6;
     }
     .wrap { max-width: 760px; margin: 0 auto; padding: 64px 24px 80px; }
+    .brand-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .logo-badge {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: radial-gradient(circle at 50% 45%, #202026 0%, #101012 100%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+    .logo-badge svg { width: 32px; height: 32px; display: block; }
     .pill {
       display: inline-block;
       font-size: 12px;
@@ -27,7 +45,6 @@
       background: rgba(255, 107, 31, 0.14);
       padding: 5px 12px;
       border-radius: 999px;
-      margin-bottom: 18px;
     }
     h1 { font-size: clamp(34px, 6vw, 48px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -0.02em; }
     .lead { font-size: 18px; color: #a1a1aa; margin: 0 0 36px; max-width: 600px; }
@@ -55,10 +72,23 @@
 </head>
 <body>
   <main class="wrap">
-    <span class="pill">PlainSets · iOS + MCP</span>
+    <div class="brand-row">
+      <div class="logo-badge" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="8.2" y="25.5" width="3.8" height="13" rx="1.9" fill="#ff6b1f"/>
+          <rect x="13.2" y="22.2" width="4" height="19.6" rx="2" fill="#ff6b1f"/>
+          <rect x="18.5" y="19" width="4.2" height="26" rx="2.1" fill="#f4f1ea"/>
+          <rect x="23.8" y="29.2" width="16.4" height="5.6" rx="1" fill="#f4f1ea"/>
+          <rect x="41.3" y="19" width="4.2" height="26" rx="2.1" fill="#f4f1ea"/>
+          <rect x="46.8" y="22.2" width="4" height="19.6" rx="2" fill="#ff6b1f"/>
+          <rect x="52" y="25.5" width="3.8" height="13" rx="1.9" fill="#ff6b1f"/>
+        </svg>
+      </div>
+      <span class="pill">PlainSets · iOS + AI Connector</span>
+    </div>
     <h1>Simple sets.<br />Smarter progression.</h1>
     <p class="lead">
-      A minimalist, offline-first gym logger for iPhone with 1-tap double-progression cues, an automatic rest timer, and secure OAuth 2.1 MCP access so Gemini, Claude, or ChatGPT can coach your training directly.
+      A minimalist, offline-first gym logger for iPhone with 1-tap double-progression cues, an automatic rest timer, and a built-in AI Connector so Claude, ChatGPT, Gemini, Grok, or Muse can coach your training directly.
     </p>
 
     <section class="grid">
@@ -71,8 +101,8 @@
         <p>Automatically highlights when you hit the top of your rep range so you can bump weight in a single tap.</p>
       </div>
       <div class="card">
-        <h2>Native AI via MCP</h2>
-        <p>Connect PlainSets to Gemini, Claude, or ChatGPT over OAuth 2.1 to import splits, inspect history, and review trends.</p>
+        <h2>Built-In AI Connector</h2>
+        <p>Connect PlainSets to Claude, ChatGPT, Gemini, Grok, or Muse over secure OAuth to import splits, inspect history, and review trends.</p>
       </div>
     </section>
 
