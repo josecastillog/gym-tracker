@@ -57,3 +57,24 @@ Optional AI Assistant Connector:
 Account Deletion:
 - Signed-in users can permanently delete their account and all associated workout data at any time via Settings -> Delete Account.
 ```
+
+## App Privacy ("Nutrition Label") Answers
+
+In **App Store Connect → App Privacy**, select **Yes, we collect data from this app**:
+
+| Data Type | Collected? | Linked to User? | Used for Tracking? | Purpose |
+| :--- | :---: | :---: | :---: | :--- |
+| **Contact Info → Email Address** | Yes *(optional, if signed in)* | Yes | **No** | App Functionality (account auth & sync) |
+| **Contact Info → Name** | Yes *(optional, if signed in)* | Yes | **No** | App Functionality (account profile display) |
+| **Identifiers → User ID** | Yes *(optional, if signed in)* | Yes | **No** | App Functionality (account & cloud sync isolation) |
+| **Health & Fitness → Fitness** | Yes | Yes | **No** | App Functionality (plans, logged sets, analytics) |
+
+Confirm **No** for all advertising, analytics SDKs, and cross-app tracking prompts.
+
+## Launch-Day Checklist (Once Paid Apple Developer Account Activates)
+
+1. Rename Bundle ID from `com.personal.BonsaiGymTracker` → `com.plainsets.app` (and update `CFBundleURLName` in `Info.plist`).
+2. Enable **Sign in with Apple** capability in Xcode + optional Apple Services ID for `plainsets.com` web sign-in.
+3. Update Azure env vars with `APPLE_CLIENT_IDS=com.plainsets.app` (and Apple Web OIDC vars if enabled).
+4. Switch Google Cloud OAuth Consent Screen from **Testing → Production** and upload `AppIcon.png` (`1024×1024`, 760 KB).
+5. Archive → Upload to App Store Connect → 2-minute TestFlight check → Submit for Review.
