@@ -92,7 +92,10 @@ enum BackendConfigStore {
     }
 
     static var mcpEndpointURLString: String {
-        "\(baseURLString)/mcp"
+        if baseURLString == defaultBaseURLString {
+            return "https://plainsets.com/mcp"
+        }
+        return "\(baseURLString)/mcp"
     }
 
     static var apiToken: String? {
