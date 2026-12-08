@@ -19,6 +19,7 @@ pub struct HealthResponse {
 pub struct MeResponse {
     pub user_id: Uuid,
     pub display_name: String,
+    pub email: Option<String>,
     pub scopes: Vec<String>,
     pub server_time: DateTime<Utc>,
 }

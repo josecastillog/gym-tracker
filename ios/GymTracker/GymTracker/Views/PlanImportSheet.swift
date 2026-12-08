@@ -70,6 +70,14 @@ struct PlanImportSheet: View {
                         .tint(AppTheme.accent)
                     }
 
+                    NavigationLink {
+                        ConnectAssistantView()
+                    } label: {
+                        Label("Setup Guide (Claude, ChatGPT, Gemini & more)", systemImage: "sparkles")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+
                     Button {
                         copyValue(Self.exampleAIPrompt, field: "ai-prompt")
                     } label: {

@@ -23,6 +23,7 @@
 		A10000140000000000000001 /* SettingsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000150000000000000001 /* SettingsSheet.swift */; };
 		A10000150000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000160000000000000001 /* Assets.xcassets */; };
 		A10000160000000000000001 /* AuthSessionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000170000000000000001 /* AuthSessionService.swift */; };
+		A10000170000000000000001 /* ConnectAssistantView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000180000000000000001 /* ConnectAssistantView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -44,6 +45,7 @@
 		A20000150000000000000001 /* SettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheet.swift; sourceTree = "<group>"; };
 		A20000160000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000170000000000000001 /* AuthSessionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSessionService.swift; sourceTree = "<group>"; };
+		A20000180000000000000001 /* ConnectAssistantView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectAssistantView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -106,6 +108,7 @@
 				A20000080000000000000001 /* PlanImportSheet.swift */,
 				A20000090000000000000001 /* ExerciseProgressSheet.swift */,
 				A20000150000000000000001 /* SettingsSheet.swift */,
+				A20000180000000000000001 /* ConnectAssistantView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -208,6 +211,7 @@
 				A10000130000000000000001 /* GymAPIClient.swift in Sources */,
 				A10000140000000000000001 /* SettingsSheet.swift in Sources */,
 				A10000160000000000000001 /* AuthSessionService.swift in Sources */,
+				A10000170000000000000001 /* ConnectAssistantView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

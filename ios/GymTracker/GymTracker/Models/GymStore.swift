@@ -18,6 +18,7 @@ final class GymStore {
     var isOnline = true
     var lastSyncError: String?
     var connectedDisplayName: String?
+    var connectedEmail: String?
     private var hasSyncedWithServer: Bool
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "plainsets.network.monitor")
@@ -115,19 +116,22 @@ final class GymStore {
         do {
             let me = try await client.fetchMe()
             connectedDisplayName = me.displayName
+            connectedEmail = me.email
             await refreshFromServer()
             return lastSyncError == nil
         } catch {
             connectedDisplayName = nil
+            connectedEmail = nil
             lastSyncError = error.localizedDescription
             return false
         }
     }
 
-    func completeOAuthSignIn(baseURL: String, token: String, displayName: String) async -> Bool {
+    func completeOAuthSignIn(baseURL: String, token: String, displayName: String, email: String? = nil) async -> Bool {
         BackendConfigStore.baseURLString = baseURL
         KeychainStore.save(token, for: .apiToken)
         connectedDisplayName = displayName
+        connectedEmail = email
         lastSyncError = nil
         await refreshFromServer()
         return lastSyncError == nil
@@ -139,6 +143,7 @@ final class GymStore {
         }
         KeychainStore.delete(.apiToken)
         connectedDisplayName = nil
+        connectedEmail = nil
         lastSyncError = nil
         lastSyncedAt = nil
         hasSyncedWithServer = false
@@ -158,6 +163,7 @@ final class GymStore {
         pendingSyncSessionIds = []
         pendingDeleteSessionIds = []
         connectedDisplayName = nil
+        connectedEmail = nil
         lastSyncError = nil
         lastSyncedAt = nil
         hasSyncedWithServer = false
@@ -171,9 +177,10 @@ final class GymStore {
         defer { isSyncing = false }
 
         do {
-            if connectedDisplayName == nil {
+            if connectedDisplayName == nil || connectedEmail == nil {
                 let me = try await client.fetchMe()
                 connectedDisplayName = me.displayName
+                connectedEmail = me.email
             }
 
             // 1. Push any offline-queued deletes & sessions first (idempotent by UUID)

@@ -7,7 +7,6 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(GymStore.self) private var store
 
-    @State private var copiedMCPURL = false
     @State private var statusBanner: String?
     @State private var authError: String?
     @State private var isSigningIn = false
@@ -23,10 +22,6 @@ struct SettingsSheet: View {
 
     private var baseURL: URL {
         BackendConfigStore.baseURL ?? URL(string: BackendConfigStore.defaultBaseURLString)!
-    }
-
-    private var mcpEndpoint: String {
-        BackendConfigStore.mcpEndpointURLString
     }
 
     private var appVersion: String {
@@ -271,47 +266,32 @@ struct SettingsSheet: View {
 
     private var connectAISection: some View {
         Section {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("MCP Server URL")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text(mcpEndpoint)
-                        .font(.subheadline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            NavigationLink {
+                ConnectAssistantView()
+            } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(AppTheme.accentSoft)
+                            .frame(width: 36, height: 36)
+                        Image(systemName: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Connect an Assistant")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text("Claude, ChatGPT, Gemini, Grok & more")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
-
-                Spacer()
-
-                Button {
-                    copyMCPURL()
-                } label: {
-                    Label(
-                        copiedMCPURL ? "Copied" : "Copy",
-                        systemImage: copiedMCPURL ? "checkmark" : "doc.on.doc"
-                    )
-                    .font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(AppTheme.accent)
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("How to connect Gemini, Claude, or ChatGPT")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text("1. Copy the MCP Server URL above.")
-                Text("2. Add it as an MCP server in your AI assistant.")
-                Text("3. Sign in with your PlainSets account when prompted.")
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .padding(.vertical, 2)
         } header: {
-            Text("Connect AI (MCP)")
+            Text("AI Assistant (MCP)")
         }
     }
 
@@ -370,7 +350,8 @@ struct SettingsSheet: View {
             let ok = await store.completeOAuthSignIn(
                 baseURL: baseURL.absoluteString,
                 token: session.token,
-                displayName: session.user.displayName
+                displayName: session.user.displayName,
+                email: session.user.email
             )
             if ok {
                 statusBanner = "Signed in as \(session.user.displayName)."
@@ -401,7 +382,8 @@ struct SettingsSheet: View {
             let ok = await store.completeOAuthSignIn(
                 baseURL: baseURL.absoluteString,
                 token: session.token,
-                displayName: session.user.displayName
+                displayName: session.user.displayName,
+                email: session.user.email
             )
             if ok {
                 statusBanner = "Signed in as \(session.user.displayName)."
@@ -438,16 +420,6 @@ struct SettingsSheet: View {
             statusBanner = "Account deleted."
         } catch {
             authError = error.localizedDescription
-        }
-    }
-
-    private func copyMCPURL() {
-        UIPasteboard.general.string = mcpEndpoint
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        copiedMCPURL = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            copiedMCPURL = false
         }
     }
 }

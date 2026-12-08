@@ -448,6 +448,7 @@ private struct APIErrorEnvelopeDTO: Decodable, Sendable {
 struct MeResponseDTO: Decodable, Sendable {
     let userId: UUID
     let displayName: String
+    let email: String?
     let scopes: [String]
     let serverTime: Date
 }

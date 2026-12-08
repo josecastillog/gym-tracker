@@ -58,6 +58,7 @@ pub async fn get_me(
     Ok(Json(MeResponse {
         user_id: user.id,
         display_name: user.display_name,
+        email: user.email,
         scopes: auth.scopes,
         server_time: Utc::now(),
     }))
