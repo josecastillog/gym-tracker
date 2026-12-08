@@ -32,7 +32,7 @@ param runMigrationsOnStartup bool = true
 @description('Allowed Host header values for /mcp (comma-separated hostnames, or * during initial bootstrap)')
 param allowedHosts string = '*'
 
-@description('Canonical public HTTPS base URL for OAuth 2.1 discovery metadata (e.g. https://api.plainsets.app)')
+@description('Canonical public HTTPS base URL for OAuth 2.1 discovery metadata (e.g. https://api.plainsets.com)')
 param publicBaseUrl string = ''
 
 @description('Optional owner email to automatically link first verified OIDC login to the seeded personal account')

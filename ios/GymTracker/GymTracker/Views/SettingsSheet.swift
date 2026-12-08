@@ -255,12 +255,12 @@ struct SettingsSheet: View {
                 }
 
                 Section {
-                    if let privacyURL = URL(string: "https://plainsets.app/privacy") {
+                    if let privacyURL = URL(string: "https://plainsets.com/privacy") {
                         Link(destination: privacyURL) {
                             Label("Privacy Policy", systemImage: "hand.raised")
                         }
                     }
-                    if let supportURL = URL(string: "https://plainsets.app/support") {
+                    if let supportURL = URL(string: "https://plainsets.com/support") {
                         Link(destination: supportURL) {
                             Label("Support & Help", systemImage: "questionmark.circle")
                         }
