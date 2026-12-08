@@ -4,8 +4,8 @@
 
 Upload in order under **6.9" Display**:
 1. `screenshots/01_active_workout.png` — *Log sets in one tap.*
-2. `screenshots/02_double_progression.png` — *Know when to add weight.*
-3. `screenshots/03_ai_connector.png` — *Coach with your own AI.*
+2. `screenshots/02_ai_connector.png` — *Coach with your own AI.*
+3. `screenshots/03_double_progression.png` — *Know when to add weight.*
 4. `screenshots/04_strength_progress.png` — *Watch your strength climb.*
 5. `screenshots/05_split_home.png` — *Your split, ready to lift.*
 
