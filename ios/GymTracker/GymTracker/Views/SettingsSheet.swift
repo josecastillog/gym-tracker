@@ -7,268 +7,67 @@ struct SettingsSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(GymStore.self) private var store
 
-    @State private var baseURLText: String = BackendConfigStore.baseURLString
-    @State private var apiTokenText: String = BackendConfigStore.apiToken ?? ""
-    @State private var mcpTokenText: String = BackendConfigStore.mcpToken ?? ""
-    @State private var copiedField: String?
+    @State private var copiedMCPURL = false
     @State private var statusBanner: String?
     @State private var authError: String?
-    @State private var isTesting = false
     @State private var isSigningIn = false
+    @State private var isSigningOut = false
     @State private var isDeletingAccount = false
     @State private var showingDeleteAccountConfirm = false
     @State private var providers = AuthProvidersDTO(
-        googleEnabled: false,
+        googleEnabled: true,
         appleNativeEnabled: false,
         appleWebEnabled: false
     )
-    @State private var showManualToken = false
     @State private var authService = AuthSessionService()
 
-    private var resolvedBaseURL: URL? {
-        let trimmed = baseURLText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return URL(string: trimmed.isEmpty ? BackendConfigStore.defaultBaseURLString : trimmed)
+    private var baseURL: URL {
+        BackendConfigStore.baseURL ?? URL(string: BackendConfigStore.defaultBaseURLString)!
     }
 
     private var mcpEndpoint: String {
-        let trimmed = baseURLText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let base = trimmed.isEmpty ? BackendConfigStore.defaultBaseURLString : trimmed
-        return "\(base)/mcp"
+        BackendConfigStore.mcpEndpointURLString
+    }
+
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+    }
+
+    private var isBusy: Bool {
+        store.isSyncing || isSigningIn || isSigningOut || isDeletingAccount
+    }
+
+    private var avatarInitial: String {
+        let name = (store.connectedDisplayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.first.map { String($0).uppercased() } ?? "P"
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    HStack {
-                        Label(connectionTitle, systemImage: connectionIcon)
-                            .foregroundStyle(connectionColor)
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        if store.isSyncing || isTesting || isSigningIn || isDeletingAccount {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
+            List {
+                accountSection
+                connectAISection
+                aboutSection
 
-                    if let lastSync = store.lastSyncedAt {
-                        LabeledContent("Last synced") {
-                            Text(lastSync, style: .relative)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if store.pendingChangeCount > 0 {
-                        LabeledContent("Pending offline sync") {
-                            Text("\(store.pendingChangeCount) change\(store.pendingChangeCount == 1 ? "" : "s")")
-                                .foregroundStyle(AppTheme.accent)
-                                .fontWeight(.semibold)
-                        }
-                    }
-
-                    if let error = authError ?? store.lastSyncError {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    } else if let statusBanner {
-                        Text(statusBanner)
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-
-                    if store.isBackendConfigured {
-                        Button {
-                            Task {
-                                authError = nil
-                                statusBanner = nil
-                                await store.refreshFromServer()
-                                if store.lastSyncError == nil {
-                                    statusBanner = "Synced with server."
-                                }
-                            }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
-                                Spacer()
-                            }
-                        }
-                        .disabled(store.isSyncing || isTesting || isSigningIn)
-                    }
-                } header: {
-                    Text("Account & Sync")
-                }
-
-                Section {
-                    if providers.googleEnabled {
-                        Button {
-                            Task { await signInWithGoogle() }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Spacer()
-                                Image(systemName: "g.circle.fill")
-                                Text(isSigningIn ? "Signing in..." : "Continue with Google")
-                                    .fontWeight(.semibold)
-                                Spacer()
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .disabled(isSigningIn || isTesting)
-                    }
-
-                    if providers.appleNativeEnabled {
-                        SignInWithAppleButton(.continue) { request in
-                            request.requestedScopes = [.fullName, .email]
-                        } onCompletion: { result in
-                            Task { await handleAppleSignIn(result) }
-                        }
-                        .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                        .frame(height: 44)
-                        .disabled(isSigningIn || isTesting)
-                    }
-
-                    if store.isBackendConfigured {
-                        Button(role: .destructive) {
-                            Task { await signOut() }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("Sign Out")
-                                    .fontWeight(.medium)
-                                Spacer()
-                            }
-                        }
-                        .disabled(isSigningIn || isTesting || isDeletingAccount)
-
+                if store.isBackendConfigured {
+                    Section {
                         Button(role: .destructive) {
                             showingDeleteAccountConfirm = true
                         } label: {
                             HStack {
                                 Spacer()
-                                Text(isDeletingAccount ? "Deleting Account..." : "Delete Account")
-                                    .font(.footnote.weight(.medium))
+                                Text(isDeletingAccount ? "Deleting Account…" : "Delete Account")
+                                    .font(.body.weight(.medium))
                                 Spacer()
                             }
                         }
-                        .disabled(isSigningIn || isTesting || isDeletingAccount)
+                        .disabled(isBusy)
+                    } footer: {
+                        Text("Permanently removes your account, workout plans, and training history from PlainSets.")
                     }
-
-                    DisclosureGroup("Personal Token & Server URL", isExpanded: $showManualToken) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("API Base URL")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("https://...", text: $baseURLText)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .keyboardType(.URL)
-                                .font(.system(.footnote, design: .monospaced))
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("iOS API Bearer Token (`api` scope)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            SecureField("gt_live_...", text: $apiTokenText)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.system(.footnote, design: .monospaced))
-                        }
-
-                        Button {
-                            Task { await saveAndConnect() }
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text(isTesting ? "Connecting..." : "Save & Connect")
-                                    .fontWeight(.semibold)
-                                Spacer()
-                            }
-                        }
-                        .disabled(isTesting || isSigningIn || apiTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                } header: {
-                    Text("Sign In")
-                } footer: {
-                    Text("Sessions and tokens are stored encrypted in Apple Keychain. Workouts always save locally first and sync automatically when online.")
-                }
-
-                Section {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("MCP Endpoint")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(mcpEndpoint)
-                                .font(.system(.caption2, design: .monospaced))
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        Button {
-                            copyValue(mcpEndpoint, field: "mcp-url")
-                        } label: {
-                            Label(copiedField == "mcp-url" ? "Copied" : "Copy", systemImage: copiedField == "mcp-url" ? "checkmark" : "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(AppTheme.accent)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("MCP Bearer Token (`mcp` scope, optional)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            SecureField("gt_live_...", text: $mcpTokenText)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .font(.system(.footnote, design: .monospaced))
-                            if !mcpTokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Button {
-                                    KeychainStore.save(mcpTokenText, for: .mcpToken)
-                                    copyValue(mcpTokenText.trimmingCharacters(in: .whitespacesAndNewlines), field: "mcp-token")
-                                } label: {
-                                    Image(systemName: copiedField == "mcp-token" ? "checkmark" : "doc.on.doc")
-                                }
-                                .buttonStyle(.bordered)
-                                .tint(AppTheme.accent)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("AI Setup (PlainSets MCP)")
-                            .font(.caption.weight(.semibold))
-                        Text("1. Copy the MCP Endpoint URL above.")
-                        Text("2. Add it as a remote MCP server in Gemini or any OAuth 2.1 MCP client.")
-                        Text("3. Sign in with your account (or personal MCP token) to authorize access.")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 2)
-                } header: {
-                    Text("Connect AI (MCP)")
-                }
-
-                Section {
-                    if let privacyURL = URL(string: "https://plainsets.com/privacy") {
-                        Link(destination: privacyURL) {
-                            Label("Privacy Policy", systemImage: "hand.raised")
-                        }
-                    }
-                    if let supportURL = URL(string: "https://plainsets.com/support") {
-                        Link(destination: supportURL) {
-                            Label("Support & Help", systemImage: "questionmark.circle")
-                        }
-                    }
-                } header: {
-                    Text("About & Legal")
                 }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -283,7 +82,7 @@ struct SettingsSheet: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This permanently deletes your PlainSets account, workout plans, training history, and connected AI tokens. This action cannot be undone.")
+                Text("This permanently deletes your PlainSets account, workout plans, training history, and connected AI sessions. This cannot be undone.")
             }
             .task {
                 await loadProviders()
@@ -291,54 +90,270 @@ struct SettingsSheet: View {
         }
     }
 
-    private var connectionTitle: String {
-        if let user = store.connectedDisplayName {
-            return "Connected · \(user)"
-        }
+    // MARK: - Sections
+
+    @ViewBuilder
+    private var accountSection: some View {
         if store.isBackendConfigured {
-            return "Configured (Offline)"
+            Section {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(AppTheme.accentSoft)
+                            .frame(width: 44, height: 44)
+                        Text(avatarInitial)
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.connectedDisplayName ?? "PlainSets Account")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+
+                        syncSubtitleView
+                    }
+
+                    Spacer()
+
+                    Button {
+                        Task { await syncNow() }
+                    } label: {
+                        if store.isSyncing {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(AppTheme.accent)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy)
+                    .accessibilityLabel("Sync now")
+                }
+                .padding(.vertical, 4)
+
+                if let error = authError ?? store.lastSyncError {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                } else if let statusBanner {
+                    Label(statusBanner, systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.green)
+                }
+
+                Button(role: .destructive) {
+                    Task { await signOut() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text(isSigningOut ? "Signing Out…" : "Sign Out")
+                            .font(.body.weight(.medium))
+                        Spacer()
+                    }
+                }
+                .disabled(isBusy)
+            } header: {
+                Text("Account")
+            }
+        } else {
+            Section {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(AppTheme.accentSoft)
+                                .frame(width: 42, height: 42)
+                            Image(systemName: "icloud.fill")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(AppTheme.accent)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sync & AI Backup")
+                                .font(.headline)
+                            Text("Back up workouts, sync across devices, and connect AI coaches.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    VStack(spacing: 10) {
+                        if providers.appleNativeEnabled {
+                            SignInWithAppleButton(.continue) { request in
+                                request.requestedScopes = [.fullName, .email]
+                            } onCompletion: { result in
+                                Task { await handleAppleSignIn(result) }
+                            }
+                            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+                            .frame(height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .disabled(isBusy)
+                        }
+
+                        if providers.googleEnabled {
+                            Button {
+                                Task { await signInWithGoogle() }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if isSigningIn {
+                                        ProgressView()
+                                            .tint(colorScheme == .dark ? .black : .white)
+                                    } else {
+                                        Image(systemName: "globe")
+                                            .font(.body.weight(.semibold))
+                                        Text("Continue with Google")
+                                            .font(.body.weight(.semibold))
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .foregroundStyle(colorScheme == .dark ? .black : .white)
+                                .background(
+                                    colorScheme == .dark ? Color.white : Color.black,
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
+                        }
+                    }
+
+                    if let error = authError ?? store.lastSyncError {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    } else if let statusBanner {
+                        Label(statusBanner, systemImage: "checkmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.green)
+                    }
+                }
+                .padding(.vertical, 6)
+            } header: {
+                Text("Account")
+            } footer: {
+                Text("Workouts always save locally first and sync automatically when you're online.")
+            }
         }
-        return "Local Sample Mode"
     }
 
-    private var connectionIcon: String {
-        if store.connectedDisplayName != nil {
-            return "checkmark.icloud.fill"
+    @ViewBuilder
+    private var syncSubtitleView: some View {
+        if store.isSyncing {
+            Text("Syncing…")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else if store.pendingChangeCount > 0 {
+            Text("\(store.pendingChangeCount) change\(store.pendingChangeCount == 1 ? "" : "s") waiting to sync")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.accent)
+        } else if let lastSync = store.lastSyncedAt {
+            HStack(spacing: 4) {
+                Text("Synced")
+                Text(lastSync, style: .relative)
+                Text("ago")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+        } else if !store.isOnline {
+            Text("Offline · saves locally")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        } else {
+            Text("Connected")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
-        if store.isBackendConfigured {
-            return "icloud.slash"
-        }
-        return "iphone"
     }
 
-    private var connectionColor: Color {
-        if store.connectedDisplayName != nil {
-            return .green
+    private var connectAISection: some View {
+        Section {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("MCP Server URL")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(mcpEndpoint)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+
+                Button {
+                    copyMCPURL()
+                } label: {
+                    Label(
+                        copiedMCPURL ? "Copied" : "Copy",
+                        systemImage: copiedMCPURL ? "checkmark" : "doc.on.doc"
+                    )
+                    .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .tint(AppTheme.accent)
+            }
+            .padding(.vertical, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("How to connect Gemini, Claude, or ChatGPT")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("1. Copy the MCP Server URL above.")
+                Text("2. Add it as an MCP server in your AI assistant.")
+                Text("3. Sign in with your PlainSets account when prompted.")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 2)
+        } header: {
+            Text("Connect AI (MCP)")
         }
-        if store.isBackendConfigured {
-            return AppTheme.accent
-        }
-        return .secondary
     }
+
+    private var aboutSection: some View {
+        Section {
+            if let privacyURL = URL(string: "https://plainsets.com/privacy") {
+                Link(destination: privacyURL) {
+                    Label("Privacy Policy", systemImage: "hand.raised")
+                        .foregroundStyle(.primary)
+                }
+            }
+            if let supportURL = URL(string: "https://plainsets.com/support") {
+                Link(destination: supportURL) {
+                    Label("Support & Help", systemImage: "questionmark.circle")
+                        .foregroundStyle(.primary)
+                }
+            }
+            LabeledContent("Version", value: appVersion)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("About")
+        }
+    }
+
+    // MARK: - Actions
 
     private func loadProviders() async {
-        guard let url = resolvedBaseURL else {
-            showManualToken = true
-            return
-        }
-        if let loaded = try? await GymAPIClient.fetchAuthProviders(baseURL: url) {
+        if let loaded = try? await GymAPIClient.fetchAuthProviders(baseURL: baseURL) {
             providers = loaded
-            showManualToken = !loaded.googleEnabled && !loaded.appleNativeEnabled
-        } else {
-            showManualToken = true
+        }
+    }
+
+    private func syncNow() async {
+        authError = nil
+        statusBanner = nil
+        await store.refreshFromServer()
+        if store.lastSyncError == nil {
+            statusBanner = "Up to date."
         }
     }
 
     private func signInWithGoogle() async {
-        guard let baseURL = resolvedBaseURL else {
-            authError = AuthFlowError.invalidBaseURL.localizedDescription
-            return
-        }
         isSigningIn = true
         authError = nil
         statusBanner = nil
@@ -352,7 +367,6 @@ struct SettingsSheet: View {
                 code: code,
                 deviceName: deviceName
             )
-            apiTokenText = session.token
             let ok = await store.completeOAuthSignIn(
                 baseURL: baseURL.absoluteString,
                 token: session.token,
@@ -370,10 +384,6 @@ struct SettingsSheet: View {
     }
 
     private func handleAppleSignIn(_ result: Result<ASAuthorization, any Error>) async {
-        guard let baseURL = resolvedBaseURL else {
-            authError = AuthFlowError.invalidBaseURL.localizedDescription
-            return
-        }
         isSigningIn = true
         authError = nil
         statusBanner = nil
@@ -388,7 +398,6 @@ struct SettingsSheet: View {
                 displayName: displayName,
                 deviceName: UIDevice.current.name
             )
-            apiTokenText = session.token
             let ok = await store.completeOAuthSignIn(
                 baseURL: baseURL.absoluteString,
                 token: session.token,
@@ -409,13 +418,12 @@ struct SettingsSheet: View {
     }
 
     private func signOut() async {
-        isTesting = true
+        isSigningOut = true
         authError = nil
         statusBanner = nil
-        defer { isTesting = false }
+        defer { isSigningOut = false }
 
         await store.signOut()
-        apiTokenText = ""
         statusBanner = "Signed out."
     }
 
@@ -427,38 +435,19 @@ struct SettingsSheet: View {
 
         do {
             try await store.deleteAccount()
-            apiTokenText = ""
-            mcpTokenText = ""
-            statusBanner = "Account and all associated data deleted."
+            statusBanner = "Account deleted."
         } catch {
             authError = error.localizedDescription
         }
     }
 
-    private func saveAndConnect() async {
-        isTesting = true
-        authError = nil
-        statusBanner = nil
-        defer { isTesting = false }
-
-        let ok = await store.saveAndTestConnection(
-            baseURL: baseURLText,
-            apiToken: apiTokenText,
-            mcpToken: mcpTokenText
-        )
-        if ok {
-            statusBanner = "Connected and synced with Azure API."
-        }
-    }
-
-    private func copyValue(_ value: String, field: String) {
-        UIPasteboard.general.string = value
-        copiedField = field
+    private func copyMCPURL() {
+        UIPasteboard.general.string = mcpEndpoint
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        copiedMCPURL = true
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if copiedField == field {
-                copiedField = nil
-            }
+            copiedMCPURL = false
         }
     }
 }
