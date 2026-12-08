@@ -291,7 +291,7 @@ struct SettingsSheet: View {
                 .padding(.vertical, 2)
             }
         } header: {
-            Text("AI Assistant (MCP)")
+            Text("AI Assistant")
         }
     }
 

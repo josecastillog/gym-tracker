@@ -38,10 +38,10 @@ struct PlanImportSheet: View {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("Import directly from Gemini, Claude, or ChatGPT", systemImage: "sparkles")
+                        Label("Import directly from Claude, ChatGPT, or Gemini", systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.accent)
-                        Text("Add the PlainSets MCP endpoint to your AI assistant, sign in, and ask it to design or import a split — it syncs here automatically.")
+                        Text("Connect PlainSets to your AI assistant, sign in, and ask it to design or import a split — it syncs here automatically.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -49,12 +49,13 @@ struct PlanImportSheet: View {
 
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("MCP Endpoint")
-                                .font(.caption2)
+                            Text("Connector URL")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                             Text(mcpEndpoint)
-                                .font(.system(.caption2, design: .monospaced))
-                                .lineLimit(2)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                         Spacer()
                         Button {
@@ -92,7 +93,7 @@ struct PlanImportSheet: View {
                         }
                     }
                 } header: {
-                    Text("Import with AI (MCP)")
+                    Text("Import with AI")
                 }
 
                 Section {

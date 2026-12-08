@@ -78,7 +78,7 @@ enum AIAssistantOption: String, CaseIterable, Identifiable {
         case .claude:
             "Click **+**, then **Add custom connector**. Name it **PlainSets**, paste this address, and click **Add**."
         case .chatGPT:
-            "Select **Create** (or **Add custom connector**). Name it **PlainSets**, paste this address as the MCP Server URL, and save."
+            "Select **Create** (or **Add custom connector**). Name it **PlainSets**, paste this address as the Connector URL, and save."
         case .gemini:
             "Under Custom apps, click **Add a custom app**, paste this address, and click **Next**."
         case .grok:
