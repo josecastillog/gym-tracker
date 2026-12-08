@@ -54,49 +54,49 @@ private struct ActiveWorkoutTabRoot: View {
                         .padding(.top, 8)
 
                         if let plan = store.activePlan {
-                            let sortedDays = plan.days.sorted { $0.dayOrder < $1.dayOrder }
-                            if let heroDay = sortedDays.first {
+                            if let heroDay = store.nextUpDay(in: plan) {
                                 HeroDayCard(day: heroDay, badgeText: "UP NEXT") {
                                     store.startSession(for: heroDay)
                                 }
-                            }
 
-                            if sortedDays.count > 1 {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("OTHER DAYS")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 4)
+                                let remainingDays = store.otherDays(in: plan, excluding: heroDay)
+                                if !remainingDays.isEmpty {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text("OTHER DAYS")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 4)
 
-                                    VStack(spacing: 0) {
-                                        ForEach(Array(sortedDays.dropFirst().enumerated()), id: \.element.id) { idx, day in
-                                            if idx > 0 { Divider().padding(.leading, 16) }
-                                            Button {
-                                                store.startSession(for: day)
-                                            } label: {
-                                                HStack {
-                                                    VStack(alignment: .leading, spacing: 3) {
-                                                        Text(day.name)
-                                                            .font(.system(.headline, design: .rounded))
-                                                            .foregroundStyle(.primary)
-                                                        Text("\(day.exercises.count) exercises · \(day.focusSubtitle)")
-                                                            .font(.caption)
-                                                            .foregroundStyle(.secondary)
-                                                            .lineLimit(1)
+                                        VStack(spacing: 0) {
+                                            ForEach(Array(remainingDays.enumerated()), id: \.element.id) { idx, day in
+                                                if idx > 0 { Divider().padding(.leading, 16) }
+                                                Button {
+                                                    store.startSession(for: day)
+                                                } label: {
+                                                    HStack {
+                                                        VStack(alignment: .leading, spacing: 3) {
+                                                            Text(day.name)
+                                                                .font(.system(.headline, design: .rounded))
+                                                                .foregroundStyle(.primary)
+                                                            Text("\(day.exercises.count) exercises · \(day.focusSubtitle)")
+                                                                .font(.caption)
+                                                                .foregroundStyle(.secondary)
+                                                                .lineLimit(1)
+                                                        }
+                                                        Spacer()
+                                                        Image(systemName: "play.fill")
+                                                            .font(.subheadline)
+                                                            .foregroundStyle(AppTheme.accent)
                                                     }
-                                                    Spacer()
-                                                    Image(systemName: "play.fill")
-                                                        .font(.subheadline)
-                                                        .foregroundStyle(AppTheme.accent)
+                                                    .padding(16)
+                                                    .contentShape(Rectangle())
                                                 }
-                                                .padding(16)
-                                                .contentShape(Rectangle())
+                                                .buttonStyle(.plain)
                                             }
-                                            .buttonStyle(.plain)
                                         }
+                                        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
                                     }
-                                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
                                 }
                             }
                         }

@@ -46,6 +46,26 @@ struct GymAPIClient: Sendable {
         return response.plan
     }
 
+    func fetchPlans() async throws -> [WorkoutPlanDTO] {
+        let response: PlansResponseDTO = try await request(path: "/api/v1/plans", method: "GET")
+        return response.plans
+    }
+
+    func activatePlan(planId: UUID) async throws -> WorkoutPlanDTO? {
+        let response: ActivePlanResponseDTO = try await request(
+            path: "/api/v1/plans/\(planId.uuidString.lowercased())/activate",
+            method: "POST"
+        )
+        return response.plan
+    }
+
+    func deletePlan(planId: UUID) async throws {
+        try await sendNoContent(
+            path: "/api/v1/plans/\(planId.uuidString.lowercased())",
+            method: "DELETE"
+        )
+    }
+
     func importPlan(text: String) async throws -> WorkoutPlanDTO? {
         let body = ImportPlanRequestDTO(text: text)
         let response: ActivePlanResponseDTO = try await request(
@@ -455,6 +475,10 @@ struct MeResponseDTO: Decodable, Sendable {
 
 struct ActivePlanResponseDTO: Decodable, Sendable {
     let plan: WorkoutPlanDTO?
+}
+
+struct PlansResponseDTO: Decodable, Sendable {
+    let plans: [WorkoutPlanDTO]
 }
 
 struct PlanDayResponseDTO: Decodable, Sendable {

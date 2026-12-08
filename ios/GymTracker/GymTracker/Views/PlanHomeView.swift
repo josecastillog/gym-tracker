@@ -1,10 +1,12 @@
 import SwiftUI
+import UIKit
 
 struct PlanHomeView: View {
     @Environment(GymStore.self) private var store
     let onStartedWorkout: () -> Void
 
     @State private var showingImportPlan = false
+    @State private var showingPlanSwitcher = false
     @State private var showingSettings = false
 
     private var needsAttentionBadge: Bool {
@@ -24,13 +26,28 @@ struct PlanHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if let plan = store.activePlan {
-                        // Subtle split subtitle
+                        // Tappable split switcher + summary metadata
                         HStack(spacing: 8) {
-                            Text(plan.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            Text("·")
-                                .foregroundStyle(.tertiary)
+                            Button {
+                                showingPlanSwitcher = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(plan.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(AppTheme.surface, in: Capsule())
+                                .overlay(Capsule().stroke(AppTheme.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Switch workout plan")
+
                             Text("\(plan.days.count) days")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -55,10 +72,9 @@ struct PlanHomeView: View {
                                     .foregroundStyle(AppTheme.accent)
                             }
                         }
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 2)
 
-                        let sortedDays = plan.days.sorted { $0.dayOrder < $1.dayOrder }
-                        if let upNext = sortedDays.first {
+                        if let upNext = store.nextUpDay(in: plan) {
                             NavigationLink {
                                 PlanDayDetailView(day: upNext, onStart: {
                                     store.startSession(for: upNext)
@@ -71,60 +87,76 @@ struct PlanHomeView: View {
                                 }
                             }
                             .buttonStyle(.plain)
-                        }
 
-                        if sortedDays.count > 1 {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("ALL SPLIT DAYS")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 4)
+                            let remainingDays = store.otherDays(in: plan, excluding: upNext)
+                            if !remainingDays.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("OTHER SPLIT DAYS")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 4)
 
-                                VStack(spacing: 0) {
-                                    ForEach(Array(sortedDays.dropFirst().enumerated()), id: \.element.id) { idx, day in
-                                        if idx > 0 { Divider().padding(.leading, 16) }
-                                        HStack(spacing: 12) {
-                                            NavigationLink {
-                                                PlanDayDetailView(day: day, onStart: {
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(remainingDays.enumerated()), id: \.element.id) { idx, day in
+                                            if idx > 0 { Divider().padding(.leading, 16) }
+                                            HStack(spacing: 12) {
+                                                NavigationLink {
+                                                    PlanDayDetailView(day: day, onStart: {
+                                                        store.startSession(for: day)
+                                                        onStartedWorkout()
+                                                    })
+                                                } label: {
+                                                    VStack(alignment: .leading, spacing: 3) {
+                                                        Text(day.name)
+                                                            .font(.system(.headline, design: .rounded))
+                                                            .foregroundStyle(.primary)
+                                                        Text("\(day.exercises.count) exercises · \(day.focusSubtitle)")
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                    }
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .padding(.vertical, 14)
+                                                    .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+
+                                                Button {
                                                     store.startSession(for: day)
                                                     onStartedWorkout()
-                                                })
-                                            } label: {
-                                                VStack(alignment: .leading, spacing: 3) {
-                                                    Text(day.name)
-                                                        .font(.system(.headline, design: .rounded))
-                                                        .foregroundStyle(.primary)
-                                                    Text("\(day.exercises.count) exercises · \(day.focusSubtitle)")
-                                                        .font(.caption)
-                                                        .foregroundStyle(.secondary)
-                                                        .lineLimit(1)
+                                                } label: {
+                                                    Text("Start")
+                                                        .font(.subheadline.weight(.semibold))
+                                                        .padding(.horizontal, 14)
+                                                        .padding(.vertical, 7)
+                                                        .background(AppTheme.accentSoft, in: Capsule())
+                                                        .foregroundStyle(AppTheme.accent)
                                                 }
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.vertical, 14)
-                                                .contentShape(Rectangle())
+                                                .buttonStyle(.plain)
                                             }
-                                            .buttonStyle(.plain)
-
-                                            Button {
-                                                store.startSession(for: day)
-                                                onStartedWorkout()
-                                            } label: {
-                                                Text("Start")
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 7)
-                                                    .background(AppTheme.accentSoft, in: Capsule())
-                                                    .foregroundStyle(AppTheme.accent)
-                                            }
-                                            .buttonStyle(.plain)
+                                            .padding(.horizontal, 16)
                                         }
-                                        .padding(.horizontal, 16)
                                     }
+                                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
                                 }
-                                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppTheme.hairline, lineWidth: 1))
                             }
                         }
+                    } else {
+                        ContentUnavailableView {
+                            Label("No Active Split", systemImage: "list.bullet.clipboard")
+                        } description: {
+                            Text("Import a workout split or create one with your AI assistant to get started.")
+                        } actions: {
+                            Button {
+                                showingImportPlan = true
+                            } label: {
+                                Text("Import Split")
+                                    .font(.headline)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .padding(.top, 48)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -165,8 +197,148 @@ struct PlanHomeView: View {
             .sheet(isPresented: $showingImportPlan) {
                 PlanImportSheet()
             }
+            .sheet(isPresented: $showingPlanSwitcher) {
+                PlanSwitcherSheet(onRequestImport: {
+                    showingPlanSwitcher = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        showingImportPlan = true
+                    }
+                })
+            }
             .sheet(isPresented: $showingSettings) {
                 SettingsSheet()
+            }
+        }
+    }
+}
+
+struct PlanSwitcherSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(GymStore.self) private var store
+
+    let onRequestImport: () -> Void
+
+    @State private var planPendingDelete: WorkoutPlan?
+
+    private var sortedPlans: [WorkoutPlan] {
+        store.plans.sorted { lhs, rhs in
+            if lhs.isActive != rhs.isActive { return lhs.isActive }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if sortedPlans.isEmpty {
+                    Section {
+                        ContentUnavailableView(
+                            "No Saved Splits",
+                            systemImage: "list.bullet.clipboard",
+                            description: Text("Import a workout split to see it here.")
+                        )
+                    }
+                } else {
+                    Section {
+                        ForEach(sortedPlans) { plan in
+                            let isCurrent = store.activePlan?.id == plan.id
+                            Button {
+                                if !isCurrent {
+                                    UISelectionFeedbackGenerator().selectionChanged()
+                                    store.activatePlan(id: plan.id)
+                                }
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 8) {
+                                            Text(plan.name)
+                                                .font(.body.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                            if isCurrent {
+                                                Text("Active")
+                                                    .font(.caption2.weight(.bold))
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(AppTheme.accentSoft, in: Capsule())
+                                                    .foregroundStyle(AppTheme.accent)
+                                            }
+                                        }
+
+                                        let dayNames = plan.days
+                                            .sorted { $0.dayOrder < $1.dayOrder }
+                                            .map(\.name)
+                                            .joined(separator: " · ")
+                                        Text("\(plan.days.count) \(plan.days.count == 1 ? "day" : "days")\(dayNames.isEmpty ? "" : " · \(dayNames)")")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+
+                                    Spacer()
+
+                                    if isCurrent {
+                                        Image(systemName: "checkmark")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(AppTheme.accent)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    planPendingDelete = plan
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Saved Splits")
+                    } footer: {
+                        Text("Tap a split to make it active. Swipe left to delete — your logged workout history is always kept.")
+                    }
+                }
+
+                Section {
+                    Button {
+                        onRequestImport()
+                    } label: {
+                        Label("Import New Split", systemImage: "square.and.arrow.down")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(AppTheme.accent)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Your Plans")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .alert(
+                "Delete \(planPendingDelete?.name ?? "split")?",
+                isPresented: Binding(
+                    get: { planPendingDelete != nil },
+                    set: { if !$0 { planPendingDelete = nil } }
+                )
+            ) {
+                Button("Delete Split", role: .destructive) {
+                    if let target = planPendingDelete {
+                        store.deletePlan(id: target.id)
+                    }
+                    planPendingDelete = nil
+                }
+                Button("Cancel", role: .cancel) {
+                    planPendingDelete = nil
+                }
+            } message: {
+                Text("This removes the split from your plans. Your logged workout history is kept.")
             }
         }
     }

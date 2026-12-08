@@ -74,6 +74,39 @@ final class GymStore {
         plans.first(where: \.isActive) ?? plans.first
     }
 
+    /// Returns the next day in the plan's rotation based on the most recently completed
+    /// workout session matching any day in `plan`, wrapping from the last day back to the first.
+    func nextUpDay(in plan: WorkoutPlan) -> PlanDay? {
+        let sortedDays = plan.days.sorted { $0.dayOrder < $1.dayOrder }
+        guard !sortedDays.isEmpty else { return nil }
+        guard sortedDays.count > 1 else { return sortedDays.first }
+
+        let completed = sessions
+            .filter { $0.completedAt != nil }
+            .sorted { ($0.completedAt ?? $0.startedAt) > ($1.completedAt ?? $1.startedAt) }
+
+        for session in completed {
+            if let planDayId = session.planDayId,
+               let idx = sortedDays.firstIndex(where: { $0.id == planDayId }) {
+                return sortedDays[(idx + 1) % sortedDays.count]
+            }
+            let normalizedTitle = session.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if let idx = sortedDays.firstIndex(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedTitle
+            }) {
+                return sortedDays[(idx + 1) % sortedDays.count]
+            }
+        }
+
+        return sortedDays.first
+    }
+
+    func otherDays(in plan: WorkoutPlan, excluding upNext: PlanDay) -> [PlanDay] {
+        plan.days
+            .sorted { $0.dayOrder < $1.dayOrder }
+            .filter { $0.id != upNext.id }
+    }
+
     private func makeClient() -> GymAPIClient? {
         guard let baseURL = BackendConfigStore.baseURL,
               let token = BackendConfigStore.apiToken
@@ -187,12 +220,12 @@ final class GymStore {
             try await flushPendingDeletes(using: client)
             try await flushPendingSessions(using: client)
 
-            // 2. Pull authoritative plan, exercises, and recent sessions
-            async let planTask = client.fetchActivePlan()
+            // 2. Pull authoritative plans, exercises, and recent sessions
+            async let plansTask = client.fetchPlans()
             async let exercisesTask = client.fetchExercises()
             async let sessionsTask = client.fetchSessions(limit: 50)
 
-            let remotePlan = try await planTask
+            let remotePlans = try await plansTask
             let remoteExercises = try await exercisesTask
             let remoteSessions = try await sessionsTask
 
@@ -204,12 +237,14 @@ final class GymStore {
             let exercisesById = Dictionary(uniqueKeysWithValues: exercises.map { ($0.id, $0) })
             var prescriptionsById: [UUID: PrescribedExercise] = [:]
 
-            if let remotePlan {
-                let domainPlan = remotePlan.toDomain()
-                plans = [domainPlan]
-                for day in domainPlan.days {
-                    for rx in day.exercises {
-                        prescriptionsById[rx.id] = rx
+            if !remotePlans.isEmpty {
+                let domainPlans = remotePlans.map { $0.toDomain() }
+                plans = domainPlans
+                for plan in domainPlans {
+                    for day in plan.days {
+                        for rx in day.exercises {
+                            prescriptionsById[rx.id] = rx
+                        }
                     }
                 }
             } else if !hasSyncedWithServer {
@@ -725,7 +760,11 @@ final class GymStore {
             do {
                 if let remotePlan = try await client.importPlan(text: raw) {
                     let domainPlan = remotePlan.toDomain()
-                    plans = [domainPlan]
+                    for idx in plans.indices {
+                        plans[idx].isActive = false
+                    }
+                    plans.removeAll { $0.id == domainPlan.id }
+                    plans.insert(domainPlan, at: 0)
                     for day in domainPlan.days {
                         for rx in day.exercises where !exercises.contains(where: { $0.id == rx.exercise.id }) {
                             exercises.append(rx.exercise)
@@ -745,6 +784,66 @@ final class GymStore {
         }
 
         return importPlanText(raw)
+    }
+
+    func activatePlan(id planId: UUID) {
+        guard plans.contains(where: { $0.id == planId }) else { return }
+        for idx in plans.indices {
+            plans[idx].isActive = (plans[idx].id == planId)
+        }
+        persistCache()
+
+        if let client = makeClient() {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    if let updated = try await client.activatePlan(planId: planId)?.toDomain() {
+                        for idx in self.plans.indices {
+                            self.plans[idx].isActive = false
+                        }
+                        if let existingIdx = self.plans.firstIndex(where: { $0.id == updated.id }) {
+                            self.plans[existingIdx] = updated
+                        } else {
+                            self.plans.insert(updated, at: 0)
+                        }
+                        self.lastSyncedAt = .now
+                        self.lastSyncError = nil
+                        self.persistCache()
+                    }
+                } catch {
+                    self.lastSyncError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func deletePlan(id planId: UUID) {
+        let wasActive = plans.first(where: { $0.id == planId })?.isActive ?? false
+        plans.removeAll { $0.id == planId }
+        if wasActive, !plans.isEmpty, !plans.contains(where: \.isActive) {
+            plans[0].isActive = true
+        }
+        persistCache()
+
+        let fallbackActiveId = wasActive ? plans.first?.id : nil
+        if let client = makeClient() {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await client.deletePlan(planId: planId)
+                    if let fallbackActiveId {
+                        _ = try? await client.activatePlan(planId: fallbackActiveId)
+                    }
+                    let refreshed = try await client.fetchPlans().map { $0.toDomain() }
+                    self.plans = refreshed
+                    self.lastSyncedAt = .now
+                    self.lastSyncError = nil
+                    self.persistCache()
+                } catch {
+                    self.lastSyncError = error.localizedDescription
+                }
+            }
+        }
     }
 
     func addExerciseToDay(dayId: UUID, exerciseName: String, targetSets: Int, repMin: Int, repMax: Int) {
