@@ -1,0 +1,21 @@
+{
+  "name": "plainsets-site",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "routes": [
+    {
+      "pattern": "plainsets.com",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.plainsets.com",
+      "custom_domain": true
+    }
+  ]
+}
